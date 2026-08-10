@@ -334,10 +334,21 @@ export function useVoice() {
     }
 
     try {
+      if (
+        typeof navigator === "undefined" ||
+        !navigator.mediaDevices ||
+        typeof navigator.mediaDevices.getUserMedia !== "function"
+      ) {
+        useUIStore
+          .getState()
+          .showToast("Microphone access is not supported in this browser or non-secure HTTP context.", "error");
+        return;
+      }
       const isMuted = room.localParticipant.isMicrophoneEnabled === false;
       await room.localParticipant.setMicrophoneEnabled(isMuted);
     } catch (err) {
       console.error("[Voice] Failed to toggle microphone:", err);
+      useUIStore.getState().showToast("Failed to access microphone.", "error");
     } finally {
       syncParticipantState(room.localParticipant);
     }
@@ -379,10 +390,21 @@ export function useVoice() {
     if (!room) return;
 
     try {
+      if (
+        typeof navigator === "undefined" ||
+        !navigator.mediaDevices ||
+        typeof navigator.mediaDevices.getUserMedia !== "function"
+      ) {
+        useUIStore
+          .getState()
+          .showToast("Camera access is not supported in this browser or non-secure HTTP context.", "error");
+        return;
+      }
       const isEnabled = room.localParticipant.isCameraEnabled;
       await room.localParticipant.setCameraEnabled(!isEnabled);
     } catch (err) {
       console.error("[Voice] Failed to toggle camera:", err);
+      useUIStore.getState().showToast("Failed to access camera.", "error");
     } finally {
       syncParticipantState(room.localParticipant);
     }
@@ -394,10 +416,21 @@ export function useVoice() {
     if (!room) return;
 
     try {
+      if (
+        typeof navigator === "undefined" ||
+        !navigator.mediaDevices ||
+        typeof navigator.mediaDevices.getDisplayMedia !== "function"
+      ) {
+        useUIStore
+          .getState()
+          .showToast("Screen sharing is not supported in this browser or non-secure HTTP context.", "error");
+        return;
+      }
       const isSharing = room.localParticipant.isScreenShareEnabled;
       await room.localParticipant.setScreenShareEnabled(!isSharing, { audio: true });
     } catch (err) {
       console.error("[Voice] Failed to toggle screen share:", err);
+      useUIStore.getState().showToast("Failed to toggle screen share.", "error");
     } finally {
       syncParticipantState(room.localParticipant);
     }

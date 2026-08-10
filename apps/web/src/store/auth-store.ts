@@ -45,10 +45,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     set({ isLoading: true, error: null });
     try {
       const deviceId = getOrCreateDeviceID();
-      const { user } = await authApi.login(email, password, deviceId, "web");
+      const { user, token } = await authApi.login(email, password, deviceId, "web");
       localStorage.setItem("synapse_logged_in", "true");
-      localStorage.removeItem("synapse_token");
-      set({ token: null, user, isAuthenticated: true, isLoading: false });
+      if (token) {
+        localStorage.setItem("synapse_token", token);
+      }
+      set({ token: token || null, user, isAuthenticated: true, isLoading: false });
     } catch (err: unknown) {
       const message = normalizeError(err).message;
       set({ error: message, isLoading: false });
@@ -60,10 +62,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     set({ isLoading: true, error: null });
     try {
       const deviceId = getOrCreateDeviceID();
-      const { user } = await authApi.register(username, email, password, deviceId, "web");
+      const { user, token } = await authApi.register(username, email, password, deviceId, "web");
       localStorage.setItem("synapse_logged_in", "true");
-      localStorage.removeItem("synapse_token");
-      set({ token: null, user, isAuthenticated: true, isLoading: false });
+      if (token) {
+        localStorage.setItem("synapse_token", token);
+      }
+      set({ token: token || null, user, isAuthenticated: true, isLoading: false });
     } catch (err: unknown) {
       const message = normalizeError(err).message;
       set({ error: message, isLoading: false });
@@ -96,12 +100,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   initAuth: async () => {
     if (typeof window === "undefined") return;
+    const token = localStorage.getItem("synapse_token");
     const loggedIn = localStorage.getItem("synapse_logged_in") === "true";
-    if (!loggedIn) {
+    if (!loggedIn && !token) {
       set({ isLoading: false });
       return;
     }
-    set({ isLoading: true });
+    set({ token: token || null, isLoading: true });
     try {
       await get().fetchMe();
     } catch {

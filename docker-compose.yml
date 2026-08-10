@@ -69,11 +69,21 @@ services:
     ports:
       - "8081:8081"
     environment:
+      - GATEWAY_PORT=8081
       - REDIS_HOST=redis
       - REDIS_PORT=6379
+      - POSTGRES_HOST=postgres
+      - POSTGRES_PORT=5432
+      - POSTGRES_USER=${POSTGRES_USER:-postgres}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-postgres}
+      - POSTGRES_DB=${POSTGRES_DB:-synapse}
+      - POSTGRES_SSLMODE=disable
+      - SESSION_COOKIE_NAME=session_token
       - JWT_SECRET=${JWT_SECRET:-supersecret}
     depends_on:
       redis:
+        condition: service_healthy
+      postgres:
         condition: service_healthy
 
   relay:
@@ -101,8 +111,9 @@ services:
     ports:
       - "3000:3000"
     environment:
-      - NEXT_PUBLIC_API_URL=http://localhost:8080/api
+      - NEXT_PUBLIC_API_URL=http://localhost:8080/api/v1
       - NEXT_PUBLIC_GATEWAY_URL=ws://localhost:8081/ws
+      - NEXT_PUBLIC_S3_URL=http://localhost:4566/synapse-bucket
     depends_on:
       - api
       - gateway

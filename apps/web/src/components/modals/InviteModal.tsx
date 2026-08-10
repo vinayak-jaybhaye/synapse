@@ -8,6 +8,7 @@ import { useGuildStore } from "../../store/guild-store";
 import { useCreateInvite } from "../../services/query/useInvites";
 import { useGuilds } from "../../services/query/useGuilds";
 import { normalizeError } from "../../lib/api";
+import { copyToClipboard } from "../../lib/utils";
 
 export default function InviteModal() {
   const { showInviteModal, setShowInviteModal } = useUIStore();
@@ -46,11 +47,13 @@ export default function InviteModal() {
     }
   }, [showInviteModal, activeGuildId, inviteCode, handleGenerateInvite]);
 
-  const handleCopy = () => {
+  const handleCopy = async () => {
     if (!inviteCode) return;
-    navigator.clipboard.writeText(inviteCode);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    const ok = await copyToClipboard(inviteCode);
+    if (ok) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    }
   };
 
   return (

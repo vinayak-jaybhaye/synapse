@@ -29,23 +29,33 @@ export function normalizeError(error: unknown): ApiError {
 
 // ─── Axios Instance ──────────────────────────────────────────────────────────
 
-let API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080/api";
-if (!API_URL.endsWith("/v1")) {
-  API_URL = API_URL + "/v1";
+export function getApiUrl(): string {
+  let url = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080/api";
+  if (!url.endsWith("/v1")) {
+    url = url + "/v1";
+  }
+  if (typeof window !== "undefined" && window.location.hostname !== "localhost" && window.location.hostname !== "127.0.0.1") {
+    url = url.replace("localhost", window.location.hostname).replace("127.0.0.1", window.location.hostname);
+    if (window.location.protocol === "https:") {
+      url = url.replace("http://", "https://");
+    }
+  }
+  return url;
 }
 
 export const api = axios.create({
-  baseURL: API_URL,
+  baseURL: getApiUrl(),
   headers: {
     "Content-Type": "application/json",
   },
   withCredentials: true,
 });
 
-// ─── Request Interceptor: Inject Auth Token ──────────────────────────────────
+// ─── Request Interceptor: Inject Auth Token & Dynamic BaseURL ────────────────
 
 api.interceptors.request.use(
   (config) => {
+    config.baseURL = getApiUrl();
     if (typeof window !== "undefined") {
       const token = localStorage.getItem("synapse_token");
       if (token) {

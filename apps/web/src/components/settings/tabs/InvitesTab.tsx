@@ -8,6 +8,8 @@ import { useGuilds } from "../../../services/query/useGuilds";
 import { Invite } from "../../../types";
 import { Link2, Copy, Trash2, Check, Clock, Plus, RefreshCw } from "lucide-react";
 
+import { copyToClipboard } from "../../../lib/utils";
+
 export default function InvitesTab() {
   const { activeGuildId } = useGuildStore();
   const { guilds } = useGuilds();
@@ -26,10 +28,13 @@ export default function InvitesTab() {
   const [deletingCode, setDeletingCode] = useState<string | null>(null);
   const [now] = useState(() => Date.now());
 
-  const handleCopy = (code: string) => {
-    navigator.clipboard.writeText(`${window.location.origin}/invite/${code}`);
-    setCopiedCode(code);
-    setTimeout(() => setCopiedCode(null), 2000);
+  const handleCopy = async (code: string) => {
+    const text = typeof window !== "undefined" ? `${window.location.origin}/invite/${code}` : code;
+    const ok = await copyToClipboard(text);
+    if (ok) {
+      setCopiedCode(code);
+      setTimeout(() => setCopiedCode(null), 2000);
+    }
   };
 
   const handleCreate = async () => {

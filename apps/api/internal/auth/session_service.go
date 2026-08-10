@@ -113,6 +113,7 @@ func (s *sessionService) Register(ctx context.Context, req *RegisterRequest, ipA
 	}
 
 	return &AuthResponse{
+		Token: rawToken,
 		User: UserDTO{
 			ID:          user.ID,
 			Username:    user.Username,
@@ -177,6 +178,7 @@ func (s *sessionService) Login(ctx context.Context, req *LoginRequest, ipAddress
 	}
 
 	return &AuthResponse{
+		Token: rawToken,
 		User: UserDTO{
 			ID:          user.ID,
 			Username:    user.Username,

@@ -46,3 +46,4 @@ docker-compose.override.yml
 # Test coverage
 coverage/
 *.lcov
+certs/
