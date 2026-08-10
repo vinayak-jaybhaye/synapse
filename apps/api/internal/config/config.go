@@ -160,6 +160,26 @@ func LoadConfig() (*Config, error) {
 		allowedOrigins["http://127.0.0.1:3000"] = true
 	}
 
+	awsAccessKeyID := os.Getenv("AWS_ACCESS_KEY_ID")
+	if awsAccessKeyID == "" {
+		awsAccessKeyID = "test"
+	}
+
+	awsSecretAccessKey := os.Getenv("AWS_SECRET_ACCESS_KEY")
+	if awsSecretAccessKey == "" {
+		awsSecretAccessKey = "test"
+	}
+
+	s3Bucket := os.Getenv("S3_BUCKET")
+	if s3Bucket == "" {
+		s3Bucket = "synapse-bucket"
+	}
+
+	s3Endpoint := os.Getenv("S3_ENDPOINT")
+	if s3Endpoint == "" {
+		s3Endpoint = "http://localhost:4566"
+	}
+
 	return &Config{
 		Port:                port,
 		DBHost:              dbHost,
@@ -175,10 +195,10 @@ func LoadConfig() (*Config, error) {
 		JWTSecret:           jwtSecret,
 		NodeID:              nodeID,
 		AWSRegion:           awsRegion,
-		AWSAccessKeyID:      os.Getenv("AWS_ACCESS_KEY_ID"),
-		AWSSecretAccessKey:  os.Getenv("AWS_SECRET_ACCESS_KEY"),
-		S3Bucket:            os.Getenv("S3_BUCKET"),
-		S3Endpoint:          os.Getenv("S3_ENDPOINT"),
+		AWSAccessKeyID:      awsAccessKeyID,
+		AWSSecretAccessKey:  awsSecretAccessKey,
+		S3Bucket:            s3Bucket,
+		S3Endpoint:          s3Endpoint,
 		S3UsePathStyle:      s3UsePathStyle,
 		LiveKitURL:          os.Getenv("LIVEKIT_URL"),
 		LiveKitAPIKey:       os.Getenv("LIVEKIT_API_KEY"),
