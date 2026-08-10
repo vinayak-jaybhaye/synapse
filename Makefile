@@ -39,7 +39,7 @@ db-down-data:
 
 db-migrate:
 	@echo "Running migrations with goose..."
-	cd apps/api && go run github.com/pressly/goose/v3/cmd/goose@latest -dir migrations postgres "postgres://postgres:postgres@localhost:5432/synapse?sslmode=disable" up
+	cd apps/api && go run github.com/pressly/goose/v3/cmd/goose@latest -dir migrations postgres "postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@${POSTGRES_HOST:-localhost}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-synapse}?sslmode=disable" up
 
 reset-db:
 	docker-compose down -v

@@ -5,8 +5,14 @@ import { GatewayEvent, GatewayOps } from "./events";
 
 function getGatewayUrl(): string {
   let url = process.env.NEXT_PUBLIC_GATEWAY_URL || "ws://localhost:8081/ws";
-  if (typeof window !== "undefined" && window.location.hostname !== "localhost" && window.location.hostname !== "127.0.0.1") {
-    url = url.replace("localhost", window.location.hostname).replace("127.0.0.1", window.location.hostname);
+  if (
+    typeof window !== "undefined" &&
+    window.location.hostname !== "localhost" &&
+    window.location.hostname !== "127.0.0.1"
+  ) {
+    url = url
+      .replace("localhost", window.location.hostname)
+      .replace("127.0.0.1", window.location.hostname);
     if (window.location.protocol === "https:") {
       url = url.replace("ws://", "wss://");
     }

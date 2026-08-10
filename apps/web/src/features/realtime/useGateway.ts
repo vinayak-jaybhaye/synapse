@@ -37,7 +37,8 @@ export function useGateway() {
   const handlerRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
-    const effectiveToken = token || (typeof window !== "undefined" ? localStorage.getItem("synapse_token") : null);
+    const effectiveToken =
+      token || (typeof window !== "undefined" ? localStorage.getItem("synapse_token") : null);
     if (!isAuthenticated || !effectiveToken) {
       gateway.disconnect();
       return;

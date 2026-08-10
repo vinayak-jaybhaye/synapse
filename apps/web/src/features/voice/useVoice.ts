@@ -341,7 +341,10 @@ export function useVoice() {
       ) {
         useUIStore
           .getState()
-          .showToast("Microphone access is not supported in this browser or non-secure HTTP context.", "error");
+          .showToast(
+            "Microphone access is not supported in this browser or non-secure HTTP context.",
+            "error",
+          );
         return;
       }
       const isMuted = room.localParticipant.isMicrophoneEnabled === false;
@@ -397,7 +400,10 @@ export function useVoice() {
       ) {
         useUIStore
           .getState()
-          .showToast("Camera access is not supported in this browser or non-secure HTTP context.", "error");
+          .showToast(
+            "Camera access is not supported in this browser or non-secure HTTP context.",
+            "error",
+          );
         return;
       }
       const isEnabled = room.localParticipant.isCameraEnabled;
@@ -423,7 +429,10 @@ export function useVoice() {
       ) {
         useUIStore
           .getState()
-          .showToast("Screen sharing is not supported in this browser or non-secure HTTP context.", "error");
+          .showToast(
+            "Screen sharing is not supported in this browser or non-secure HTTP context.",
+            "error",
+          );
         return;
       }
       const isSharing = room.localParticipant.isScreenShareEnabled;

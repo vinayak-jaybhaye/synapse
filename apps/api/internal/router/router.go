@@ -36,6 +36,11 @@ func SetupRoutes(
 	auditHandler *audit.Handler,
 ) {
 	// Root Group
+	// Health check — outside /api/v1 so it's easy to probe from Docker/k8s
+	r.GET("/health", func(c *gin.Context) {
+		c.JSON(200, gin.H{"status": "ok"})
+	})
+
 	v1 := r.Group("/api/v1")
 
 	// Authentication (Unprotected)
