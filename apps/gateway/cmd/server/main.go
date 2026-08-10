@@ -60,6 +60,16 @@ func main() {
 		w.WriteHeader(http.StatusOK)
 	})
 
+	certFile := os.Getenv("TLS_CERT_FILE")
+	keyFile := os.Getenv("TLS_KEY_FILE")
+	if certFile != "" && keyFile != "" {
+		slog.Info("gateway: WSS server starting", "port", cfg.Port)
+		if err := http.ListenAndServeTLS(":"+cfg.Port, certFile, keyFile, mux); err != nil {
+			log.Fatalf("gateway: server failed TLS: %v", err)
+		}
+		return
+	}
+
 	slog.Info("gateway: WebSocket server starting", "port", cfg.Port)
 	if err := http.ListenAndServe(":"+cfg.Port, mux); err != nil {
 		log.Fatalf("gateway: server failed: %v", err)

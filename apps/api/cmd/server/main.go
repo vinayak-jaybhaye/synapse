@@ -181,6 +181,16 @@ func main() {
 		auditHandler,
 	)
 
+	certFile := os.Getenv("TLS_CERT_FILE")
+	keyFile := os.Getenv("TLS_KEY_FILE")
+	if certFile != "" && keyFile != "" {
+		slog.Info("Synapse Core HTTPS API server running", "port", cfg.Port)
+		if err := r.RunTLS(":"+cfg.Port, certFile, keyFile); err != nil {
+			log.Fatalf("Server failed to run TLS: %v", err)
+		}
+		return
+	}
+
 	slog.Info("Synapse Core HTTP API server running", "port", cfg.Port)
 	if err := r.Run(":" + cfg.Port); err != nil {
 		log.Fatalf("Server failed to run: %v", err)
