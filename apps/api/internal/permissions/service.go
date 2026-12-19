@@ -2,6 +2,8 @@ package permissions
 
 import (
 	"context"
+
+	shared "github.com/synapse/permissions"
 )
 
 // RoleRepository defines the interface to interact with roles in the storage layer.
@@ -20,6 +22,9 @@ type RoleRepository interface {
 type ChannelPermissionRepository interface {
 	// GetRoleOverrides retrieves all role-specific permission overrides for a channel.
 	GetRoleOverrides(ctx context.Context, channelID int64) ([]ChannelRolePermission, error)
+	// GetGuildChannelOverrides returns overrides grouped by active channel within
+	// the requested guild. A channel without overrides still has a map entry.
+	GetGuildChannelOverrides(ctx context.Context, guildID int64, channelIDs []int64) (map[int64][]ChannelRolePermission, error)
 
 	// GetChannelGuildID retrieves the guild ID of the channel, returning ErrChannelNotFound if not found.
 	GetChannelGuildID(ctx context.Context, channelID int64) (int64, error)
@@ -59,131 +64,58 @@ func NewService(roleRepo RoleRepository, channelRepo ChannelPermissionRepository
 	}
 }
 
-// ResolveGuildPermissions aggregates all roles assigned to the member and applies Administrator overrides.
-func (s *permissionsService) ResolveGuildPermissions(ctx context.Context, guildID int64, userID int64) (Permission, error) {
+// resolveGuildRoles loads a member's roles once and delegates the permission
+// calculation to the shared engine. Owners retain their existing bypass.
+func (s *permissionsService) resolveGuildRoles(ctx context.Context, guildID, userID int64) ([]Role, Permission, error) {
 	ownerID, err := s.roleRepo.GetGuildOwner(ctx, guildID)
 	if err != nil {
-		return 0, err
+		return nil, 0, err
 	}
 	if ownerID == userID {
-		var mask Permission
-		for _, p := range allPermissions {
-			mask |= p
-		}
-		return mask, nil
+		return nil, shared.ResolveGuildPermissions(nil, true), nil
 	}
 
 	isMember, err := s.roleRepo.IsMember(ctx, guildID, userID)
 	if err != nil {
-		return 0, err
+		return nil, 0, err
 	}
 	if !isMember {
-		return 0, ErrMemberNotFound
+		return nil, 0, ErrMemberNotFound
 	}
 
 	roles, err := s.roleRepo.GetMemberRoles(ctx, guildID, userID)
 	if err != nil {
-		return 0, err
+		return nil, 0, err
 	}
+	return roles, shared.ResolveGuildPermissions(roles, false), nil
+}
 
-	var mask Permission
-	for _, r := range roles {
-		mask |= r.Permissions
-	}
-
-	if (mask & ADMINISTRATOR) == ADMINISTRATOR {
-		for _, p := range allPermissions {
-			mask |= p
-		}
-	}
-
-	return mask, nil
+// ResolveGuildPermissions aggregates all roles assigned to the member and applies Administrator overrides.
+func (s *permissionsService) ResolveGuildPermissions(ctx context.Context, guildID, userID int64) (Permission, error) {
+	_, mask, err := s.resolveGuildRoles(ctx, guildID, userID)
+	return mask, err
 }
 
 // ResolveChannelPermissions calculates final channel permissions using base permissions and channel role overrides.
-func (s *permissionsService) ResolveChannelPermissions(ctx context.Context, guildID int64, channelID int64, userID int64) (Permission, error) {
+func (s *permissionsService) ResolveChannelPermissions(ctx context.Context, guildID, channelID, userID int64) (Permission, error) {
 	chGuildID, err := s.channelRepo.GetChannelGuildID(ctx, channelID)
-	if err != nil {
-		return 0, ErrChannelNotFound
-	}
-	if chGuildID != guildID {
+	if err != nil || chGuildID != guildID {
 		return 0, ErrChannelNotFound
 	}
 
-	ownerID, err := s.roleRepo.GetGuildOwner(ctx, guildID)
+	roles, base, err := s.resolveGuildRoles(ctx, guildID, userID)
 	if err != nil {
 		return 0, err
 	}
-	if ownerID == userID {
-		var mask Permission
-		for _, p := range allPermissions {
-			mask |= p
-		}
-		return mask, nil
-	}
-
-	isMember, err := s.roleRepo.IsMember(ctx, guildID, userID)
-	if err != nil {
-		return 0, err
-	}
-	if !isMember {
-		return 0, ErrMemberNotFound
-	}
-
-	memberRoles, err := s.roleRepo.GetMemberRoles(ctx, guildID, userID)
-	if err != nil {
-		return 0, err
-	}
-
-	var basePerms Permission
-	for _, r := range memberRoles {
-		basePerms |= r.Permissions
-	}
-
-	// Administrators bypass all channel overrides
-	if (basePerms & ADMINISTRATOR) == ADMINISTRATOR {
-		for _, p := range allPermissions {
-			basePerms |= p
-		}
-		return basePerms, nil
+	if HasPermission(base, ADMINISTRATOR) {
+		return base, nil
 	}
 
 	overrides, err := s.channelRepo.GetRoleOverrides(ctx, channelID)
 	if err != nil {
 		return 0, err
 	}
-
-	hasRole := make(map[int64]bool)
-	var defaultRoleID int64
-	for _, r := range memberRoles {
-		hasRole[r.ID] = true
-		if r.IsDefault {
-			defaultRoleID = r.ID
-		}
-	}
-
-	// 1. Apply @everyone (default role) override first
-	var everyoneAllow, everyoneDeny Permission
-	for _, o := range overrides {
-		if o.RoleID == defaultRoleID {
-			everyoneAllow = o.AllowPermissions
-			everyoneDeny = o.DenyPermissions
-			break
-		}
-	}
-	basePerms = ApplyChannelOverrides(basePerms, everyoneAllow, everyoneDeny)
-
-	// 2. Accumulate and apply specific role overrides
-	var rolesAllow, rolesDeny Permission
-	for _, o := range overrides {
-		if o.RoleID != defaultRoleID && hasRole[o.RoleID] {
-			rolesAllow |= o.AllowPermissions
-			rolesDeny |= o.DenyPermissions
-		}
-	}
-	basePerms = ApplyChannelOverrides(basePerms, rolesAllow, rolesDeny)
-
-	return basePerms, nil
+	return shared.ResolveChannelPermissions(base, roles, shared.IndexChannelOverrides(overrides)), nil
 }
 
 // HasGuildPermission checks if a user has a specific guild-level permission.
@@ -216,65 +148,30 @@ func (s *permissionsService) ResolveBatchGuildPermissions(ctx context.Context, g
 	return result, nil
 }
 
-func (s *permissionsService) ResolveBatchChannelPermissions(ctx context.Context, guildID int64, userID int64, channelIDs []int64) (map[int64]Permission, error) {
+func (s *permissionsService) ResolveBatchChannelPermissions(ctx context.Context, guildID, userID int64, channelIDs []int64) (map[int64]Permission, error) {
 	result := make(map[int64]Permission)
 
-	basePerms, err := s.ResolveGuildPermissions(ctx, guildID, userID)
+	roles, base, err := s.resolveGuildRoles(ctx, guildID, userID)
 	if err != nil {
 		return nil, err
 	}
 
-	if HasPermission(basePerms, ADMINISTRATOR) {
-		for _, cid := range channelIDs {
-			result[cid] = basePerms
+	// Validate channel ownership and load overrides in a single database query,
+	// including for owners and administrators who bypass channel overrides.
+	channelOverrides, err := s.channelRepo.GetGuildChannelOverrides(ctx, guildID, channelIDs)
+	if err != nil {
+		return nil, err
+	}
+
+	if HasPermission(base, ADMINISTRATOR) {
+		for cid := range channelOverrides {
+			result[cid] = base
 		}
 		return result, nil
 	}
 
-	memberRoles, err := s.roleRepo.GetMemberRoles(ctx, guildID, userID)
-	if err != nil {
-		return nil, err
-	}
-	hasRole := make(map[int64]bool)
-	var defaultRoleID int64
-	for _, r := range memberRoles {
-		hasRole[r.ID] = true
-		if r.IsDefault {
-			defaultRoleID = r.ID
-		}
-	}
-
-	for _, cid := range channelIDs {
-		overrides, err := s.channelRepo.GetRoleOverrides(ctx, cid)
-		if err != nil {
-			continue
-		}
-
-		var everyoneAllow, everyoneDeny Permission
-		for _, o := range overrides {
-			if o.RoleID == defaultRoleID {
-				everyoneAllow = Permission(o.AllowPermissions)
-				everyoneDeny = Permission(o.DenyPermissions)
-				break
-			}
-		}
-
-		channelPerms := basePerms
-		channelPerms &^= everyoneDeny
-		channelPerms |= everyoneAllow
-
-		var rolesAllow, rolesDeny Permission
-		for _, o := range overrides {
-			if o.RoleID != defaultRoleID && hasRole[o.RoleID] {
-				rolesAllow |= Permission(o.AllowPermissions)
-				rolesDeny |= Permission(o.DenyPermissions)
-			}
-		}
-
-		channelPerms &^= rolesDeny
-		channelPerms |= rolesAllow
-
-		result[cid] = channelPerms
+	for cid, overrides := range channelOverrides {
+		result[cid] = shared.ResolveChannelPermissions(base, roles, shared.IndexChannelOverrides(overrides))
 	}
 
 	return result, nil

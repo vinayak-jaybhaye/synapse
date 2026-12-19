@@ -32,10 +32,24 @@ func (m *mockRoleRepo) GetGuildOwner(ctx context.Context, guildID int64) (int64,
 type mockChannelRepo struct {
 	guilds    map[int64]int64
 	overrides map[int64][]ChannelRolePermission
+	batchErr  error
 }
 
 func (m *mockChannelRepo) GetRoleOverrides(ctx context.Context, channelID int64) ([]ChannelRolePermission, error) {
 	return m.overrides[channelID], nil
+}
+
+func (m *mockChannelRepo) GetGuildChannelOverrides(ctx context.Context, guildID int64, channelIDs []int64) (map[int64][]ChannelRolePermission, error) {
+	if m.batchErr != nil {
+		return nil, m.batchErr
+	}
+	result := make(map[int64][]ChannelRolePermission)
+	for _, channelID := range channelIDs {
+		if channelGuild, ok := m.guilds[channelID]; ok && channelGuild == guildID {
+			result[channelID] = m.overrides[channelID]
+		}
+	}
+	return result, nil
 }
 
 func (m *mockChannelRepo) GetChannelGuildID(ctx context.Context, channelID int64) (int64, error) {
@@ -106,8 +120,8 @@ func TestPermissionNames(t *testing.T) {
 
 	// Administrator string conversion returns all permission names
 	adminStrings := PermissionsToStrings(ADMINISTRATOR)
-	if len(adminStrings) != len(allPermissions) {
-		t.Errorf("expected administrator strings to contain all %d permissions, got %d", len(allPermissions), len(adminStrings))
+	if len(adminStrings) != len(PermissionNames) {
+		t.Errorf("expected administrator strings to contain all %d permissions, got %d", len(PermissionNames), len(adminStrings))
 	}
 }
 
@@ -263,6 +277,66 @@ func TestResolveChannelPermissions(t *testing.T) {
 	}
 	if !HasPermission(ownerChannelMask, SEND_MESSAGES) {
 		t.Error("expected owner to bypass channel overrides and have SEND_MESSAGES")
+	}
+}
+
+func TestSingleAndBatchChannelPermissionsAgree(t *testing.T) {
+	roleRepo := &mockRoleRepo{
+		owners:  map[int64]int64{10: 3},
+		members: map[int64]bool{1: true, 2: true},
+		memberRoles: map[int64][]Role{
+			1: {{ID: 100, Permissions: VIEW_CHANNEL, IsDefault: true}, {ID: 101}},
+			2: {{ID: 100, Permissions: VIEW_CHANNEL, IsDefault: true}, {ID: 102, Permissions: ADMINISTRATOR}},
+		},
+	}
+	channelRepo := &mockChannelRepo{
+		guilds: map[int64]int64{200: 10, 201: 10, 202: 20, 204: 0, 205: 10},
+		overrides: map[int64][]ChannelRolePermission{
+			200: {{RoleID: 100, AllowPermissions: ADMINISTRATOR, DenyPermissions: VIEW_CHANNEL}},
+			201: {{RoleID: 100, DenyPermissions: VIEW_CHANNEL}, {RoleID: 101, AllowPermissions: VIEW_CHANNEL}},
+		},
+	}
+	svc := NewService(roleRepo, channelRepo)
+	ctx := context.Background()
+	for _, userID := range []int64{1, 2, 3} {
+		batch, err := svc.ResolveBatchChannelPermissions(ctx, 10, userID, []int64{200, 201, 202, 203, 204, 205, 205})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, channelID := range []int64{202, 203, 204} {
+			if _, ok := batch[channelID]; ok {
+				t.Errorf("user %d: foreign, missing or DM channel %d was included", userID, channelID)
+			}
+		}
+		if len(batch) != 3 {
+			t.Fatalf("user %d: expected exactly three valid channels, got %v", userID, batch)
+		}
+		for _, channelID := range []int64{200, 201, 205} {
+			single, err := svc.ResolveChannelPermissions(ctx, 10, channelID, userID)
+			if err != nil || single != batch[channelID] {
+				t.Fatalf("user %d channel %d: single = %d, batch = %d, err = %v", userID, channelID, single, batch[channelID], err)
+			}
+			wantVisible := userID != 1 || channelID != 200
+			if HasPermission(single, VIEW_CHANNEL) != wantVisible {
+				t.Errorf("user %d channel %d: incorrect visibility", userID, channelID)
+			}
+		}
+	}
+}
+
+func TestBatchChannelPermissionsFailsClosed(t *testing.T) {
+	roleRepo := &mockRoleRepo{
+		owners:      map[int64]int64{10: 3},
+		members:     map[int64]bool{1: true},
+		memberRoles: map[int64][]Role{1: {{Permissions: ADMINISTRATOR}}},
+	}
+	queryErr := errors.New("channel lookup failed")
+	svc := NewService(roleRepo, &mockChannelRepo{batchErr: queryErr})
+	for _, userID := range []int64{1, 3} {
+		batch, err := svc.ResolveBatchChannelPermissions(context.Background(), 10, userID, []int64{200})
+		if !errors.Is(err, queryErr) || len(batch) != 0 {
+			t.Fatalf("user %d: expected no permissions when channel validation fails, got %v, %v", userID, batch, err)
+		}
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 
 	"github.com/lib/pq"
 	"github.com/synapse/api/internal/snowflake"
+	"github.com/synapse/permissions"
 )
 
 type Repository interface {
@@ -53,9 +54,9 @@ func (r *pgRepository) CreateGuildTx(ctx context.Context, g *Guild) error {
 	roleID := snowflake.GenerateID()
 	insertDefaultRole := `
 		INSERT INTO roles (id, guild_id, name, color, position, permissions, is_default, version) 
-		VALUES ($1, $2, '@everyone', 0, 0, 104188993, TRUE, 1) -- 104188993 includes basic permissions like sending messages, viewing channels, reacting, etc.
+		VALUES ($1, $2, '@everyone', 0, 0, $3, TRUE, 1)
 	`
-	_, err = tx.ExecContext(ctx, insertDefaultRole, roleID, g.ID)
+	_, err = tx.ExecContext(ctx, insertDefaultRole, roleID, g.ID, int64(permissions.DefaultGuildPermissions))
 	if err != nil {
 		return fmt.Errorf("failed to insert default role: %w", err)
 	}

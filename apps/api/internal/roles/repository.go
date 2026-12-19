@@ -17,6 +17,7 @@ type Repository interface {
 	RemoveMemberRole(ctx context.Context, guildID, userID, roleID int64) error
 	GetMemberRoles(ctx context.Context, guildID, userID int64) ([]Role, error)
 	GetGuildOwner(ctx context.Context, guildID int64) (int64, error)
+	IsGuildOwnerOrMember(ctx context.Context, guildID, userID int64) (bool, error)
 	GetMaxPosition(ctx context.Context, guildID int64) (int, error)
 }
 
@@ -112,12 +113,13 @@ func (r *pgRepository) GetMemberRoles(ctx context.Context, guildID, userID int64
 	query := `
 		SELECT r.id, r.guild_id, r.name, r.color, r.position, r.permissions, r.is_default, r.is_hoisted, r.version 
 		FROM roles r
-		INNER JOIN member_roles mr ON r.id = mr.role_id
+		INNER JOIN member_roles mr ON r.id = mr.role_id AND r.guild_id = mr.guild_id
 		WHERE mr.guild_id = $1 AND mr.user_id = $2
 		UNION
 		SELECT id, guild_id, name, color, position, permissions, is_default, is_hoisted, version
 		FROM roles
 		WHERE guild_id = $1 AND is_default = TRUE
+			AND EXISTS (SELECT 1 FROM guild_members WHERE guild_id = $1 AND user_id = $2)
 		ORDER BY position DESC
 	`
 	rows, err := r.db.QueryContext(ctx, query, guildID, userID)
@@ -134,17 +136,37 @@ func (r *pgRepository) GetMemberRoles(ctx context.Context, guildID, userID int64
 		}
 		list = append(list, rl)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("failed to read member roles: %w", err)
+	}
 	return list, nil
 }
 
 func (r *pgRepository) GetGuildOwner(ctx context.Context, guildID int64) (int64, error) {
-	query := `SELECT owner_id FROM guilds WHERE id = $1`
+	query := `SELECT owner_id FROM guilds WHERE id = $1 AND deleted_at IS NULL`
 	var ownerID int64
 	err := r.db.QueryRowContext(ctx, query, guildID).Scan(&ownerID)
 	if err != nil {
 		return 0, fmt.Errorf("failed to fetch guild owner: %w", err)
 	}
 	return ownerID, nil
+}
+
+func (r *pgRepository) IsGuildOwnerOrMember(ctx context.Context, guildID, userID int64) (bool, error) {
+	query := `
+		SELECT EXISTS (
+			SELECT 1 FROM guilds g
+			WHERE g.id = $1 AND g.deleted_at IS NULL
+				AND (g.owner_id = $2 OR EXISTS (
+					SELECT 1 FROM guild_members gm WHERE gm.guild_id = g.id AND gm.user_id = $2
+				))
+		)
+	`
+	var allowed bool
+	if err := r.db.QueryRowContext(ctx, query, guildID, userID).Scan(&allowed); err != nil {
+		return false, fmt.Errorf("failed to verify guild access: %w", err)
+	}
+	return allowed, nil
 }
 
 func (r *pgRepository) GetMaxPosition(ctx context.Context, guildID int64) (int, error) {

@@ -44,23 +44,19 @@ func (s *service) checkPermissions(ctx context.Context, guildID, userID int64, p
 		return false, err
 	}
 
-	var combined permissions.Permission
-	for _, rl := range rlist {
-		combined |= permissions.Permission(rl.Permissions)
-	}
+	combined := ResolveMemberPermissions(rlist)
 
 	return permissions.HasPermission(combined, perm), nil
 }
 
 func (s *service) GetRoles(ctx context.Context, guildID, userID int64) ([]Role, error) {
-	// Any member can read roles in their guild. Check if user is member by trying to list roles or fetching user roles.
-	// To keep it simple and robust, let's verify memberships
-	rlist, err := s.repo.GetMemberRoles(ctx, guildID, userID)
+	// Guild owners and members may read the role list regardless of assigned roles.
+	allowed, err := s.repo.IsGuildOwnerOrMember(ctx, guildID, userID)
 	if err != nil {
-		slog.Error("Failed to fetch member roles for authorization", "guild_id", guildID, "user_id", userID, "error", err)
+		slog.Error("Failed to verify guild access for role listing", "guild_id", guildID, "user_id", userID, "error", err)
 		return nil, errors.NewForbidden("not a member of the guild")
 	}
-	if len(rlist) == 0 {
+	if !allowed {
 		return nil, errors.NewForbidden("not a member of the guild")
 	}
 

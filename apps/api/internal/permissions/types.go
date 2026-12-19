@@ -1,134 +1,44 @@
 package permissions
 
-// Permission represents a bitwise permission flag in Synapse.
-type Permission uint64
+import shared "github.com/synapse/permissions"
 
-// Core bitwise permission constants
+// Keep the API service types and constants compatible with existing domain callers.
+type Permission = shared.Permission
+type Role = shared.Role
+type ChannelRolePermission = shared.ChannelRolePermission
+
 const (
-	// General Guild Permissions
-	CREATE_INSTANT_INVITE Permission = 1 << 0
-	KICK_MEMBERS          Permission = 1 << 1
-	BAN_MEMBERS           Permission = 1 << 2
-	ADMINISTRATOR         Permission = 1 << 3
-	MANAGE_CHANNELS       Permission = 1 << 4
-	MANAGE_GUILD          Permission = 1 << 5
-	ADD_REACTIONS         Permission = 1 << 6
-	VIEW_AUDIT_LOG        Permission = 1 << 7
-
-	// Channel Text Permissions
-	VIEW_CHANNEL         Permission = 1 << 10
-	SEND_MESSAGES        Permission = 1 << 11
-	MANAGE_MESSAGES      Permission = 1 << 13
-	EMBED_LINKS          Permission = 1 << 14
-	ATTACH_FILES         Permission = 1 << 15
-	READ_MESSAGE_HISTORY Permission = 1 << 16
-	MENTION_EVERYONE     Permission = 1 << 17
-
-	// Voice Permissions
-	CONNECT        Permission = 1 << 20
-	SPEAK          Permission = 1 << 21
-	MUTE_MEMBERS   Permission = 1 << 22
-	DEAFEN_MEMBERS Permission = 1 << 23
-	MOVE_MEMBERS   Permission = 1 << 24
-
-	// General Management Permissions
-	CHANGE_NICKNAME  Permission = 1 << 26
-	MANAGE_NICKNAMES Permission = 1 << 27
-	MANAGE_ROLES     Permission = 1 << 28
+	CREATE_INSTANT_INVITE = shared.CREATE_INSTANT_INVITE
+	KICK_MEMBERS          = shared.KICK_MEMBERS
+	BAN_MEMBERS           = shared.BAN_MEMBERS
+	ADMINISTRATOR         = shared.ADMINISTRATOR
+	MANAGE_CHANNELS       = shared.MANAGE_CHANNELS
+	MANAGE_GUILD          = shared.MANAGE_GUILD
+	ADD_REACTIONS         = shared.ADD_REACTIONS
+	VIEW_AUDIT_LOG        = shared.VIEW_AUDIT_LOG
+	VIEW_CHANNEL          = shared.VIEW_CHANNEL
+	SEND_MESSAGES         = shared.SEND_MESSAGES
+	MANAGE_MESSAGES       = shared.MANAGE_MESSAGES
+	EMBED_LINKS           = shared.EMBED_LINKS
+	ATTACH_FILES          = shared.ATTACH_FILES
+	READ_MESSAGE_HISTORY  = shared.READ_MESSAGE_HISTORY
+	MENTION_EVERYONE      = shared.MENTION_EVERYONE
+	CONNECT               = shared.CONNECT
+	SPEAK                 = shared.SPEAK
+	MUTE_MEMBERS          = shared.MUTE_MEMBERS
+	DEAFEN_MEMBERS        = shared.DEAFEN_MEMBERS
+	MOVE_MEMBERS          = shared.MOVE_MEMBERS
+	CHANGE_NICKNAME       = shared.CHANGE_NICKNAME
+	MANAGE_NICKNAMES      = shared.MANAGE_NICKNAMES
+	MANAGE_ROLES          = shared.MANAGE_ROLES
 )
 
-// List of all permissions in defined bit order for stable serialization.
-var allPermissions = []Permission{
-	CREATE_INSTANT_INVITE,
-	KICK_MEMBERS,
-	BAN_MEMBERS,
-	ADMINISTRATOR,
-	MANAGE_CHANNELS,
-	MANAGE_GUILD,
-	ADD_REACTIONS,
-	VIEW_AUDIT_LOG,
-	VIEW_CHANNEL,
-	SEND_MESSAGES,
-	MANAGE_MESSAGES,
-	EMBED_LINKS,
-	ATTACH_FILES,
-	READ_MESSAGE_HISTORY,
-	MENTION_EVERYONE,
-	CONNECT,
-	SPEAK,
-	MUTE_MEMBERS,
-	DEAFEN_MEMBERS,
-	MOVE_MEMBERS,
-	CHANGE_NICKNAME,
-	MANAGE_NICKNAMES,
-	MANAGE_ROLES,
-}
+var PermissionNames = shared.PermissionNames
 
-// PermissionNames maps each bitwise permission to its string representation.
-var PermissionNames = map[Permission]string{
-	CREATE_INSTANT_INVITE: "CREATE_INSTANT_INVITE",
-	KICK_MEMBERS:          "KICK_MEMBERS",
-	BAN_MEMBERS:           "BAN_MEMBERS",
-	ADMINISTRATOR:         "ADMINISTRATOR",
-	MANAGE_CHANNELS:       "MANAGE_CHANNELS",
-	MANAGE_GUILD:          "MANAGE_GUILD",
-	ADD_REACTIONS:         "ADD_REACTIONS",
-	VIEW_AUDIT_LOG:        "VIEW_AUDIT_LOG",
-	VIEW_CHANNEL:          "VIEW_CHANNEL",
-	SEND_MESSAGES:         "SEND_MESSAGES",
-	MANAGE_MESSAGES:       "MANAGE_MESSAGES",
-	EMBED_LINKS:           "EMBED_LINKS",
-	ATTACH_FILES:          "ATTACH_FILES",
-	READ_MESSAGE_HISTORY:  "READ_MESSAGE_HISTORY",
-	MENTION_EVERYONE:      "MENTION_EVERYONE",
-	CONNECT:               "CONNECT",
-	SPEAK:                 "SPEAK",
-	MUTE_MEMBERS:          "MUTE_MEMBERS",
-	DEAFEN_MEMBERS:        "DEAFEN_MEMBERS",
-	MOVE_MEMBERS:          "MOVE_MEMBERS",
-	CHANGE_NICKNAME:       "CHANGE_NICKNAME",
-	MANAGE_NICKNAMES:      "MANAGE_NICKNAMES",
-	MANAGE_ROLES:          "MANAGE_ROLES",
-}
-
-// PermissionName returns the string representation of a specific permission flag.
 func PermissionName(p Permission) string {
-	if name, ok := PermissionNames[p]; ok {
-		return name
-	}
-	return "UNKNOWN"
+	return shared.PermissionName(p)
 }
 
-// PermissionsToStrings converts a permission bitmask into a slice of human-readable strings.
 func PermissionsToStrings(mask Permission) []string {
-	var result []string
-	// Administrator permission automatically grants everything
-	if (mask & ADMINISTRATOR) == ADMINISTRATOR {
-		for _, p := range allPermissions {
-			result = append(result, PermissionNames[p])
-		}
-		return result
-	}
-
-	for _, p := range allPermissions {
-		if (mask & p) == p {
-			result = append(result, PermissionNames[p])
-		}
-	}
-	return result
-}
-
-// Role represents a basic role domain model for permission calculation.
-type Role struct {
-	ID          int64
-	Permissions Permission
-	IsDefault   bool
-}
-
-// ChannelRolePermission represents a channel-level permission override for a role.
-type ChannelRolePermission struct {
-	ChannelID        int64
-	RoleID           int64
-	AllowPermissions Permission
-	DenyPermissions  Permission
+	return shared.PermissionsToStrings(mask)
 }

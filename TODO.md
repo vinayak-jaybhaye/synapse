@@ -5,8 +5,9 @@ Work through the phases in order of priority. Each phase has independently actio
 ## P0 — Security and authorization
 
 - [x] Fix initial WebSocket channel subscriptions to enforce `VIEW_CHANNEL` and direct-message membership. Verify private-channel authorization at connection time and after reconnecting. See `apps/gateway/internal/websocket/manager.go` and `permissions.go`.
-- [ ] Use a shared Go permission engine across the API and gateway. Make permission checks consistent for message mutations, attachments, voice, guild operations and typing events.
+- [x] Use a shared Go permission engine across the API and gateway for permission definitions, role aggregation, owner and administrator privileges, and channel override precedence.
 - [ ] Recalculate or remove gateway subscriptions whenever channel overrides, roles, roles assigned to members, membership or channels change. Cover revocations, including across gateway instances.
+- [ ] Enforce channel authorization for inbound typing and other real-time events.
 - [ ] Make frontend logout revoke the server-side session and clear sensitive React Query and Zustand state.
 - [ ] Invalidate existing WebSocket connections when their session or device expires or is revoked. Reject repeated identification on an established connection.
 - [ ] Move browser authentication to secure HTTP-only cookies where practical. Restrict WebSocket origins and remove query-string session tokens. Add CSRF protection where needed.
@@ -127,7 +128,7 @@ Work through the phases in order of priority. Each phase has independently actio
 
 ## Review baseline
 
-- API unit tests passed.
+- API, gateway, relay and shared permission unit tests passed.
 - Frontend TypeScript and ESLint checks passed.
-- Gateway and relay unit tests require unavailable test dependencies to be installed before they can run.
+- The API and gateway permission resolvers passed matching PostgreSQL fixture checks using temporary tables.
 - The repository review was source-based, with no complete end-to-end or load test performed.

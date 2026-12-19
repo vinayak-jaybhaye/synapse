@@ -6,36 +6,8 @@ import (
 	"errors"
 
 	"github.com/lib/pq"
+	"github.com/synapse/permissions"
 )
-
-// Permission represents a bitwise permission flag.
-type Permission uint64
-
-// Core bitwise permission constants matching apps/api/internal/permissions/types.go.
-// These are the bits relevant for channel viewing and administration.
-const (
-	ADMINISTRATOR Permission = 1 << 3  // Bit 3: Bypasses all channel role permission overrides.
-	VIEW_CHANNEL  Permission = 1 << 10 // Bit 10: Controls access to viewing/joining a channel.
-)
-
-// HasPermission checks if the effective permission bitmask contains the required permission.
-// The ADMINISTRATOR permission acts as an unconditional wildcard, instantly granting any permission.
-func HasPermission(effective Permission, required Permission) bool {
-	return effective&ADMINISTRATOR != 0 || effective&required != 0
-}
-
-// applyChannelOverrides applies the default role override, followed by the
-// combined overrides of the user's other roles. Administrators bypass both.
-func applyChannelOverrides(base, everyoneAllow, everyoneDeny, rolesAllow, rolesDeny Permission) Permission {
-	if HasPermission(base, ADMINISTRATOR) {
-		return base
-	}
-	base &^= everyoneDeny
-	base |= everyoneAllow
-	base &^= rolesDeny
-	base |= rolesAllow
-	return base
-}
 
 // ResolveInitialSubscriptions resolves all visible channels and guild memberships
 // for one user in a single database snapshot. Only the user's assigned roles and
@@ -47,6 +19,8 @@ func ResolveInitialSubscriptions(ctx context.Context, db *sql.DB, userID int64) 
 			FROM guild_members gm
 			JOIN guilds g ON g.id = gm.guild_id
 			WHERE gm.user_id = $1 AND g.deleted_at IS NULL
+			UNION
+			SELECT id, owner_id FROM guilds WHERE owner_id = $1 AND deleted_at IS NULL
 		), user_roles AS (
 			SELECT r.guild_id, r.id, r.permissions, r.is_default
 			FROM roles r
@@ -114,8 +88,8 @@ func ResolveInitialSubscriptions(ctx context.Context, db *sql.DB, userID int64) 
 			continue
 		}
 
-		mask := applyChannelOverrides(Permission(base), Permission(everyoneAllow), Permission(everyoneDeny), Permission(rolesAllow), Permission(rolesDeny))
-		if HasPermission(mask, VIEW_CHANNEL) {
+		mask := permissions.ApplyRoleOverrides(permissions.Permission(base), permissions.Permission(everyoneAllow), permissions.Permission(everyoneDeny), permissions.Permission(rolesAllow), permissions.Permission(rolesDeny))
+		if permissions.HasPermission(mask, permissions.VIEW_CHANNEL) {
 			channelIDs = append(channelIDs, channelID.Int64)
 		}
 	}
@@ -126,311 +100,181 @@ func ResolveInitialSubscriptions(ctx context.Context, db *sql.DB, userID int64) 
 	return channelIDs, guildIDs, nil
 }
 
-// ResolveChannelAccess computes the final effective permission bitmask for a specific user in a channel.
-// The computation follows standard priority rules:
-//  1. Guild Owner: Instantly gets ADMINISTRATOR permission (wildcard).
-//  2. Non-Guild Member: Instantly gets 0 permissions (unless it's a DM they are part of).
-//  3. Base Permissions: Union (bitwise OR) of permissions from all custom roles assigned to the user,
-//     plus the guild's default (@everyone) role.
-//  4. Administrator Short-circuit: If the base permission has ADMINISTRATOR, the calculation returns
-//     early, ignoring any channel-level role overrides.
-//  5. Channel-Level Overrides: Apply default (@everyone) role overrides first (deny, then allow),
-//     followed by the user's custom roles overrides (deny, then allow).
-func ResolveChannelAccess(ctx context.Context, db *sql.DB, userID, channelID int64) (Permission, error) {
-	// First, fetch the channel's associated guild ID.
-	var guildID sql.NullInt64
-	chanQuery := `SELECT guild_id FROM channels WHERE id = $1 AND deleted_at IS NULL`
-	err := db.QueryRowContext(ctx, chanQuery, channelID).Scan(&guildID)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			// If the channel is not found in the channels table, it might be a direct conversation (DM).
-			// We check direct_conversations to verify if this user is a participant.
-			var exists bool
-			dmQuery := `SELECT EXISTS(SELECT 1 FROM direct_conversations WHERE channel_id = $1 AND (user1_id = $2 OR user2_id = $2))`
-			err = db.QueryRowContext(ctx, dmQuery, channelID, userID).Scan(&exists)
-			if err == nil && exists {
-				// DMs implicitly grant VIEW_CHANNEL permissions to their participants.
-				return VIEW_CHANNEL, nil
-			}
-			return 0, nil
-		}
-		return 0, err
-	}
-
-	// Handle DM fallback if the channel exists in the channel table but has a null guild ID.
-	if !guildID.Valid {
-		var exists bool
-		dmQuery := `SELECT EXISTS(SELECT 1 FROM direct_conversations WHERE channel_id = $1 AND (user1_id = $2 OR user2_id = $2))`
-		err = db.QueryRowContext(ctx, dmQuery, channelID, userID).Scan(&exists)
-		if err == nil && exists {
-			return VIEW_CHANNEL, nil
-		}
-		return 0, nil
-	}
-
-	// Verify that the user is an active member of the guild.
-	var isMember bool
-	memberQuery := `SELECT EXISTS(SELECT 1 FROM guild_members WHERE guild_id = $1 AND user_id = $2)`
-	err = db.QueryRowContext(ctx, memberQuery, guildID.Int64, userID).Scan(&isMember)
+// ResolveChannelAccess uses the same lookup and permission rules as the batch
+// resolver, avoiding a separate permission implementation for one user.
+func ResolveChannelAccess(ctx context.Context, db *sql.DB, userID, channelID int64) (permissions.Permission, error) {
+	result, err := ResolveChannelAccessBatch(ctx, db, []int64{userID}, channelID)
 	if err != nil {
 		return 0, err
 	}
-	if !isMember {
-		return 0, nil
-	}
-
-	// Compute base permissions by fetching the default role and the user's custom roles in one SQL UNION query.
-	rows, err := db.QueryContext(ctx, `
-		SELECT permissions FROM roles WHERE guild_id = $1 AND is_default = TRUE
-		UNION
-		SELECT r.permissions
-		FROM roles r
-		INNER JOIN member_roles mr ON r.id = mr.role_id
-		WHERE mr.guild_id = $1 AND mr.user_id = $2
-	`, guildID.Int64, userID)
-	if err != nil {
-		return 0, err
-	}
-	defer rows.Close()
-
-	// Locate the default (@everyone) role ID in this guild, as it defines the starting override priority.
-	var defaultRoleID int64
-	_ = db.QueryRowContext(ctx, `SELECT id FROM roles WHERE guild_id = $1 AND is_default = TRUE`, guildID.Int64).Scan(&defaultRoleID)
-
-	// Combine all role permissions via bitwise OR.
-	var mask Permission
-	for rows.Next() {
-		var p int64
-		if err := rows.Scan(&p); err == nil {
-			mask |= Permission(p)
-		}
-	}
-
-	// Administrator short-circuit: Administrators bypass all channel-level overrides.
-	if mask&ADMINISTRATOR != 0 {
-		return mask, nil
-	}
-
-	// Collect the user's custom role IDs in this guild.
-	rolesRows, err := db.QueryContext(ctx, `
-		SELECT role_id FROM member_roles WHERE guild_id = $1 AND user_id = $2
-	`, guildID.Int64, userID)
-	userRoleIDs := make(map[int64]bool)
-	if err == nil {
-		defer rolesRows.Close()
-		for rolesRows.Next() {
-			var rid int64
-			if err := rolesRows.Scan(&rid); err == nil {
-				userRoleIDs[rid] = true
-			}
-		}
-	}
-	// The default role always applies to the user.
-	if defaultRoleID != 0 {
-		userRoleIDs[defaultRoleID] = true
-	}
-
-	// Fetch all role overrides configured for this channel.
-	overrideRows, err := db.QueryContext(ctx, `
-		SELECT role_id, allow_permissions, deny_permissions
-		FROM channel_role_permissions
-		WHERE channel_id = $1
-	`, channelID)
-	if err != nil {
-		return mask, err
-	}
-	defer overrideRows.Close()
-
-	type override struct {
-		allow int64
-		deny  int64
-	}
-	overridesMap := make(map[int64]override)
-	for overrideRows.Next() {
-		var rid, allow, deny int64
-		if err := overrideRows.Scan(&rid, &allow, &deny); err == nil {
-			overridesMap[rid] = override{allow: allow, deny: deny}
-		}
-	}
-
-	// Aggregate the custom role overrides and apply the common precedence rules.
-	defaultOverride := overridesMap[defaultRoleID]
-	var rolesAllow, rolesDeny Permission
-	for rid, o := range overridesMap {
-		if rid != defaultRoleID && userRoleIDs[rid] {
-			rolesAllow |= Permission(o.allow)
-			rolesDeny |= Permission(o.deny)
-		}
-	}
-
-	return applyChannelOverrides(mask, Permission(defaultOverride.allow), Permission(defaultOverride.deny), rolesAllow, rolesDeny), nil
+	return result[userID], nil
 }
 
-// ResolveChannelAccessBatch computes permissions for a batch of user IDs on a channel.
-// Rather than performing N sequential database operations (which introduces high latency for active guilds),
-// this function batches all evaluations into exactly 3 efficient, decoupled SQL queries:
-//  1. Guild ID resolution for the channel
-//  2. Members check & base role permissions union across all users (using PostgreSQL ANY(...) array operator)
-//  3. Channel permission overrides configuration
-//
-// Calculation rules (short-circuiting, default role priority, custom roles ordering) remain identical to the single-user resolver.
-func ResolveChannelAccessBatch(ctx context.Context, db *sql.DB, userIDs []int64, channelID int64) (map[int64]Permission, error) {
-	result := make(map[int64]Permission)
+// ResolveChannelAccessBatch loads the role assignments and channel overrides
+// for multiple users together. Membership and DM participation are validated
+// here; the shared engine calculates their effective permissions.
+func ResolveChannelAccessBatch(ctx context.Context, db *sql.DB, userIDs []int64, channelID int64) (map[int64]permissions.Permission, error) {
+	result := make(map[int64]permissions.Permission)
 	if len(userIDs) == 0 {
 		return result, nil
 	}
 
-	// Query 1: Guild ID resolution
 	var guildID sql.NullInt64
-	chanQuery := `SELECT guild_id FROM channels WHERE id = $1 AND deleted_at IS NULL`
-	err := db.QueryRowContext(ctx, chanQuery, channelID).Scan(&guildID)
+	err := db.QueryRowContext(ctx, `SELECT guild_id FROM channels WHERE id = $1 AND deleted_at IS NULL`, channelID).Scan(&guildID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return result, nil
+	}
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			// Check direct conversations (DMs) for participants
-			var u1, u2 int64
-			dmQuery := `SELECT user1_id, user2_id FROM direct_conversations WHERE channel_id = $1`
-			err = db.QueryRowContext(ctx, dmQuery, channelID).Scan(&u1, &u2)
-			if err == nil {
-				for _, uid := range userIDs {
-					if uid == u1 || uid == u2 {
-						result[uid] = VIEW_CHANNEL
-					}
-				}
-			}
-			return result, nil
-		}
 		return nil, err
 	}
 
-	// DM fallback logic
 	if !guildID.Valid {
-		var u1, u2 int64
-		dmQuery := `SELECT user1_id, user2_id FROM direct_conversations WHERE channel_id = $1`
-		err = db.QueryRowContext(ctx, dmQuery, channelID).Scan(&u1, &u2)
-		if err == nil {
-			for _, uid := range userIDs {
-				if uid == u1 || uid == u2 {
-					result[uid] = VIEW_CHANNEL
-				}
+		var user1, user2 int64
+		err := db.QueryRowContext(ctx, `SELECT user1_id, user2_id FROM direct_conversations WHERE channel_id = $1`, channelID).Scan(&user1, &user2)
+		if errors.Is(err, sql.ErrNoRows) {
+			return result, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		for _, userID := range userIDs {
+			if userID == user1 || userID == user2 {
+				result[userID] = permissions.VIEW_CHANNEL
 			}
 		}
 		return result, nil
 	}
 
-	// Query 2a: Confirm guild memberships for all users in the batch
+	var ownerID int64
+	err = db.QueryRowContext(ctx, `SELECT owner_id FROM guilds WHERE id = $1 AND deleted_at IS NULL`, guildID.Int64).Scan(&ownerID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return result, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	// Owners bypass membership and channel overrides, as they do in the REST API.
+	var memberIDs []int64
+	for _, userID := range userIDs {
+		if userID == ownerID {
+			result[userID] = permissions.ResolveGuildPermissions(nil, true)
+		} else {
+			memberIDs = append(memberIDs, userID)
+		}
+	}
+	if len(memberIDs) == 0 {
+		return result, nil
+	}
+
 	membersRows, err := db.QueryContext(ctx, `
 		SELECT user_id FROM guild_members WHERE guild_id = $1 AND user_id = ANY($2)
-	`, guildID.Int64, pq.Array(userIDs))
+	`, guildID.Int64, pq.Array(memberIDs))
 	if err != nil {
 		return nil, err
 	}
 	defer membersRows.Close()
 
-	activeMembers := make(map[int64]bool)
+	memberRoles := make(map[int64][]permissions.Role)
 	for membersRows.Next() {
-		var uid int64
-		if err := membersRows.Scan(&uid); err == nil {
-			activeMembers[uid] = true
+		var userID int64
+		if err := membersRows.Scan(&userID); err != nil {
+			return nil, err
+		}
+		memberRoles[userID] = nil
+	}
+	if err := membersRows.Err(); err != nil {
+		return nil, err
+	}
+	membersRows.Close()
+	if len(memberRoles) == 0 {
+		return result, nil
+	}
+
+	var defaultRole permissions.Role
+	var defaultMask int64
+	err = db.QueryRowContext(ctx, `
+		SELECT id, permissions FROM roles WHERE guild_id = $1 AND is_default = TRUE
+	`, guildID.Int64).Scan(&defaultRole.ID, &defaultMask)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	if err == nil {
+		defaultRole.Permissions = permissions.Permission(defaultMask)
+		defaultRole.IsDefault = true
+		for userID := range memberRoles {
+			memberRoles[userID] = []permissions.Role{defaultRole}
 		}
 	}
 
-	// Query 2b: Get default role details for base setup
-	var defaultRoleID int64
-	var defaultRolePerms int64
-	err = db.QueryRowContext(ctx, `
-		SELECT id, permissions FROM roles WHERE guild_id = $1 AND is_default = TRUE
-	`, guildID.Int64).Scan(&defaultRoleID, &defaultRolePerms)
-	if err != nil {
-		return nil, err
-	}
-
-	// Query 2c: Fetch custom role permissions for members using the ANY($2) optimization
+	// Load the custom roles of the requested users, restricted to this guild.
 	rows, err := db.QueryContext(ctx, `
 		SELECT mr.user_id, r.id, r.permissions
 		FROM roles r
-		INNER JOIN member_roles mr ON r.id = mr.role_id
-		WHERE mr.guild_id = $1 AND mr.user_id = ANY($2)
-	`, guildID.Int64, pq.Array(userIDs))
+		INNER JOIN member_roles mr ON r.id = mr.role_id AND r.guild_id = mr.guild_id
+		WHERE mr.guild_id = $1 AND mr.user_id = ANY($2) AND r.is_default IS NOT TRUE
+	`, guildID.Int64, pq.Array(memberIDs))
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	userRoles := make(map[int64][]int64)
-	userPerms := make(map[int64]Permission)
-
-	// Initialize active members in the batch with the default role permissions
-	for uid := range activeMembers {
-		userPerms[uid] = Permission(defaultRolePerms)
-		userRoles[uid] = []int64{defaultRoleID}
-	}
-
-	// Aggregate base role lists and combine permissions via bitwise OR
 	for rows.Next() {
-		var uid, rid, perms int64
-		if err := rows.Scan(&uid, &rid, &perms); err == nil {
-			if activeMembers[uid] {
-				userRoles[uid] = append(userRoles[uid], rid)
-				userPerms[uid] |= Permission(perms)
-			}
+		var userID, roleMask int64
+		var role permissions.Role
+		if err := rows.Scan(&userID, &role.ID, &roleMask); err != nil {
+			return nil, err
+		}
+		if roles, member := memberRoles[userID]; member {
+			role.Permissions = permissions.Permission(roleMask)
+			memberRoles[userID] = append(roles, role)
 		}
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
 
-	// Query 3: Fetch all channel overrides configured for this channel
-	overridesRows, err := db.QueryContext(ctx, `
-		SELECT role_id, allow_permissions, deny_permissions
-		FROM channel_role_permissions
-		WHERE channel_id = $1
+	// Skip the override query when every requested member is an administrator.
+	basePermissions := make(map[int64]permissions.Permission)
+	for userID, roles := range memberRoles {
+		base := permissions.ResolveGuildPermissions(roles, false)
+		if permissions.HasPermission(base, permissions.ADMINISTRATOR) {
+			result[userID] = base
+		} else {
+			basePermissions[userID] = base
+		}
+	}
+	if len(basePermissions) == 0 {
+		return result, nil
+	}
+
+	overrideRows, err := db.QueryContext(ctx, `
+		SELECT role_id, allow_permissions, deny_permissions FROM channel_role_permissions WHERE channel_id = $1
 	`, channelID)
 	if err != nil {
 		return nil, err
 	}
-	defer overridesRows.Close()
+	defer overrideRows.Close()
 
-	type override struct {
-		allow int64
-		deny  int64
+	overrides := make(map[int64]permissions.ChannelRolePermission)
+	for overrideRows.Next() {
+		var allow, deny int64
+		var override permissions.ChannelRolePermission
+		if err := overrideRows.Scan(&override.RoleID, &allow, &deny); err != nil {
+			return nil, err
+		}
+		override.ChannelID = channelID
+		override.AllowPermissions = permissions.Permission(allow)
+		override.DenyPermissions = permissions.Permission(deny)
+		overrides[override.RoleID] = override
 	}
-	overridesMap := make(map[int64]override)
-	for overridesRows.Next() {
-		var rid, allow, deny int64
-		if err := overridesRows.Scan(&rid, &allow, &deny); err == nil {
-			overridesMap[rid] = override{allow: allow, deny: deny}
-		}
-	}
-
-	// Query 4: Get guild owner (executed once outside of user calculation loop)
-	var ownerID int64
-	_ = db.QueryRowContext(ctx, `SELECT owner_id FROM guilds WHERE id = $1`, guildID.Int64).Scan(&ownerID)
-
-	// Evaluate permissions for each connected user in the batch
-	for uid, mask := range userPerms {
-		// Owner automatically gets administrator bypass
-		if ownerID == uid {
-			result[uid] = mask | ADMINISTRATOR
-			continue
-		}
-
-		// Administrator role automatically bypasses channel overrides
-		if mask&ADMINISTRATOR != 0 {
-			result[uid] = mask
-			continue
-		}
-
-		// Aggregate the custom role overrides and apply the common precedence rules.
-		defaultOverride := overridesMap[defaultRoleID]
-		var rolesAllow, rolesDeny Permission
-		for _, rid := range userRoles[uid] {
-			if rid != defaultRoleID {
-				if o, ok := overridesMap[rid]; ok {
-					rolesAllow |= Permission(o.allow)
-					rolesDeny |= Permission(o.deny)
-				}
-			}
-		}
-
-		result[uid] = applyChannelOverrides(mask, Permission(defaultOverride.allow), Permission(defaultOverride.deny), rolesAllow, rolesDeny)
+	if err := overrideRows.Err(); err != nil {
+		return nil, err
 	}
 
+	for userID, base := range basePermissions {
+		result[userID] = permissions.ResolveChannelPermissions(base, memberRoles[userID], overrides)
+	}
 	return result, nil
 }

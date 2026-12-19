@@ -31,6 +31,7 @@ Synapse is a scalable real-time communication platform supporting authentication
 - `apps/gateway/` — Go WebSocket Gateway
 - `apps/relay/` — Go Outbox Relay worker
 - `apps/web/` — Next.js web application
+- `packages/permissions/` — Shared Go permission types and resolution engine
 - `docs/` — Architecture and service documentation
 
 ## Development Workflow

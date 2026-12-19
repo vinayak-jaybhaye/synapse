@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+
+	"github.com/lib/pq"
 )
 
 type pgRoleRepository struct {
@@ -20,12 +22,13 @@ func (r *pgRoleRepository) GetMemberRoles(ctx context.Context, guildID int64, us
 	query := `
 		SELECT r.id, r.permissions, r.is_default
 		FROM roles r
-		INNER JOIN member_roles mr ON r.id = mr.role_id
+		INNER JOIN member_roles mr ON r.id = mr.role_id AND r.guild_id = mr.guild_id
 		WHERE mr.guild_id = $1 AND mr.user_id = $2
 		UNION
 		SELECT id, permissions, is_default
 		FROM roles
 		WHERE guild_id = $1 AND is_default = TRUE
+			AND EXISTS (SELECT 1 FROM guild_members WHERE guild_id = $1 AND user_id = $2)
 	`
 	rows, err := r.db.QueryContext(ctx, query, guildID, userID)
 	if err != nil {
@@ -43,6 +46,9 @@ func (r *pgRoleRepository) GetMemberRoles(ctx context.Context, guildID int64, us
 		rl.Permissions = Permission(perms)
 		list = append(list, rl)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("failed to read member roles: %w", err)
+	}
 	return list, nil
 }
 
@@ -57,7 +63,7 @@ func (r *pgRoleRepository) IsMember(ctx context.Context, guildID int64, userID i
 }
 
 func (r *pgRoleRepository) GetGuildOwner(ctx context.Context, guildID int64) (int64, error) {
-	query := `SELECT owner_id FROM guilds WHERE id = $1`
+	query := `SELECT owner_id FROM guilds WHERE id = $1 AND deleted_at IS NULL`
 	var ownerID int64
 	err := r.db.QueryRowContext(ctx, query, guildID).Scan(&ownerID)
 	if err != nil {
@@ -98,7 +104,51 @@ func (r *pgChannelPermissionRepository) GetRoleOverrides(ctx context.Context, ch
 		o.DenyPermissions = Permission(deny)
 		list = append(list, o)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("failed to read channel overrides: %w", err)
+	}
 	return list, nil
+}
+
+func (r *pgChannelPermissionRepository) GetGuildChannelOverrides(ctx context.Context, guildID int64, channelIDs []int64) (map[int64][]ChannelRolePermission, error) {
+	result := make(map[int64][]ChannelRolePermission)
+	if len(channelIDs) == 0 {
+		return result, nil
+	}
+
+	query := `
+		SELECT c.id, o.role_id, COALESCE(o.allow_permissions, 0), COALESCE(o.deny_permissions, 0)
+		FROM channels c
+		LEFT JOIN channel_role_permissions o ON o.channel_id = c.id
+		WHERE c.guild_id = $1 AND c.id = ANY($2) AND c.deleted_at IS NULL
+	`
+	rows, err := r.db.QueryContext(ctx, query, guildID, pq.Array(channelIDs))
+	if err != nil {
+		return nil, fmt.Errorf("failed to query guild channel overrides: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var channelID, allow, deny int64
+		var roleID sql.NullInt64
+		if err := rows.Scan(&channelID, &roleID, &allow, &deny); err != nil {
+			return nil, fmt.Errorf("failed to scan guild channel override: %w", err)
+		}
+		if !roleID.Valid {
+			result[channelID] = nil
+			continue
+		}
+		result[channelID] = append(result[channelID], ChannelRolePermission{
+			ChannelID:        channelID,
+			RoleID:           roleID.Int64,
+			AllowPermissions: Permission(allow),
+			DenyPermissions:  Permission(deny),
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("failed to read guild channel overrides: %w", err)
+	}
+	return result, nil
 }
 
 func (r *pgChannelPermissionRepository) GetChannelGuildID(ctx context.Context, channelID int64) (int64, error) {

@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"strconv"
 	"sync"
+
+	"github.com/synapse/permissions"
 )
 
 type ChannelMessage struct {
@@ -203,7 +205,7 @@ func (h *Hub) HandleChannelPermissionsUpdate(ctx context.Context, guildID, chann
 		p, ok := perms[c.userID]
 		hasAccess := false
 		if ok {
-			hasAccess = HasPermission(p, VIEW_CHANNEL)
+			hasAccess = permissions.HasPermission(p, permissions.VIEW_CHANNEL)
 		} else {
 			// If no overrides are set on the channel (isRestricted == false),
 			// all members of the guild are allowed to view this channel by default.
@@ -363,7 +365,7 @@ func (h *Hub) HandleGuildRoleUpdate(ctx context.Context, guildID, roleID int64, 
 			p, ok := perms[c.userID]
 			hasAccess := false
 			if ok {
-				hasAccess = HasPermission(p, VIEW_CHANNEL)
+				hasAccess = permissions.HasPermission(p, permissions.VIEW_CHANNEL)
 			}
 
 			isSubscribed := h.channelClients[cid][c]
@@ -455,7 +457,7 @@ func (h *Hub) HandleGuildMemberUpdate(ctx context.Context, guildID, userID int64
 			continue
 		}
 
-		hasAccess := HasPermission(p, VIEW_CHANNEL)
+		hasAccess := permissions.HasPermission(p, permissions.VIEW_CHANNEL)
 
 		h.mu.Lock()
 		if h.channelClients[cid] == nil {
@@ -581,7 +583,7 @@ func (h *Hub) HandleGuildMemberAdd(ctx context.Context, guildID, userID int64) {
 			continue
 		}
 
-		hasAccess := HasPermission(p, VIEW_CHANNEL)
+		hasAccess := permissions.HasPermission(p, permissions.VIEW_CHANNEL)
 		if !hasAccess {
 			continue
 		}

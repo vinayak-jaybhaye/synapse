@@ -66,8 +66,8 @@ services:
 
   api:
     build:
-      context: ./apps/api
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: apps/api/Dockerfile
       network: host
     network_mode: host
     environment:
@@ -111,8 +111,8 @@ services:
 
   gateway-1:
     build:
-      context: ./apps/gateway
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: apps/gateway/Dockerfile
       network: host
     network_mode: host
     environment:
@@ -143,8 +143,8 @@ services:
 
   gateway-2:
     build:
-      context: ./apps/gateway
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: apps/gateway/Dockerfile
       network: host
     network_mode: host
     environment:
@@ -175,8 +175,8 @@ services:
 
   gateway-3:
     build:
-      context: ./apps/gateway
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: apps/gateway/Dockerfile
       network: host
     network_mode: host
     environment:

@@ -2,12 +2,17 @@ package roles
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"testing"
+
+	apierrors "github.com/synapse/api/internal/errors"
 )
 
 type mockRepository struct {
 	roles          map[int64]*Role
 	memberRoles    map[string][]int64 // key: guildID:userID -> list of role IDs
+	members        map[string]bool
 	guildOwner     int64
 	maxPos         int
 	getByIDError   error
@@ -15,6 +20,7 @@ type mockRepository struct {
 	createError    error
 	updateError    error
 	deleteError    error
+	guildAccessErr error
 }
 
 func (m *mockRepository) GetByID(ctx context.Context, id int64) (*Role, error) {
@@ -101,12 +107,54 @@ func (m *mockRepository) GetGuildOwner(ctx context.Context, guildID int64) (int6
 	return m.guildOwner, nil
 }
 
+func (m *mockRepository) IsGuildOwnerOrMember(ctx context.Context, guildID, userID int64) (bool, error) {
+	if m.guildAccessErr != nil {
+		return false, m.guildAccessErr
+	}
+	return userID == m.guildOwner || m.members[fmtKey(guildID, userID)], nil
+}
+
 func (m *mockRepository) GetMaxPosition(ctx context.Context, guildID int64) (int, error) {
 	return m.maxPos, nil
 }
 
 func fmtKey(g, u int64) string {
 	return string(rune(g)) + ":" + string(rune(u))
+}
+
+func TestGetRolesGuildAccess(t *testing.T) {
+	const guildID = int64(1)
+	for _, tc := range []struct {
+		name      string
+		userID    int64
+		accessErr error
+		allowed   bool
+	}{
+		{name: "owner without membership", userID: 999, allowed: true},
+		{name: "member without assigned roles", userID: 123, allowed: true},
+		{name: "nonmember", userID: 456},
+		{name: "membership lookup fails", userID: 999, accessErr: errors.New("database unavailable")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &mockRepository{
+				roles:          map[int64]*Role{101: {ID: 101, GuildID: guildID, Name: "Moderator"}},
+				members:        map[string]bool{fmtKey(guildID, 123): true},
+				guildOwner:     999,
+				guildAccessErr: tc.accessErr,
+			}
+			result, err := NewService(repo, nil).GetRoles(context.Background(), guildID, tc.userID)
+			if tc.allowed {
+				if err != nil || len(result) != 1 || result[0].ID != 101 {
+					t.Fatalf("expected guild roles, got %v, %v", result, err)
+				}
+			} else {
+				var apiErr *apierrors.APIError
+				if !errors.As(err, &apiErr) || apiErr.Status != http.StatusForbidden || len(result) != 0 {
+					t.Fatalf("expected forbidden access, got %v, %v", result, err)
+				}
+			}
+		})
+	}
 }
 
 func TestAssignRole(t *testing.T) {

@@ -55,10 +55,7 @@ func (s *service) checkPermissions(ctx context.Context, guildID, userID int64, p
 		return false, err
 	}
 
-	var combined permissions.Permission
-	for _, rl := range rlist {
-		combined |= permissions.Permission(rl.Permissions)
-	}
+	combined := roles.ResolveMemberPermissions(rlist)
 
 	return permissions.HasPermission(combined, perm), nil
 }
@@ -236,10 +233,7 @@ func (s *service) UpdateGuild(ctx context.Context, guildID, userID int64, req *U
 		return nil, err
 	}
 
-	var combined permissions.Permission
-	for _, rl := range rlist {
-		combined |= permissions.Permission(rl.Permissions)
-	}
+	combined := roles.ResolveMemberPermissions(rlist)
 	ownerID, err := s.roleRepo.GetGuildOwner(ctx, guildID)
 	if err != nil {
 		return nil, err

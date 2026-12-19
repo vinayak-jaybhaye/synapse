@@ -11,6 +11,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 	"github.com/synapse/gateway/internal/websocket"
+	"github.com/synapse/permissions"
 )
 
 // Subscriber listens to Redis Pub/Sub using pattern subscriptions and fan-outs
@@ -112,7 +113,7 @@ func (s *Subscriber) handleMessage(msg *redis.Message) {
 				}
 				if err := json.Unmarshal(env.Data, &d); err == nil {
 					// Check if the updated role permissions grant ADMINISTRATOR (bit 3).
-					grantsAdmin := (d.Permissions & 8) != 0
+					grantsAdmin := permissions.HasPermission(permissions.Permission(d.Permissions), permissions.ADMINISTRATOR)
 					s.hub.HandleGuildRoleUpdate(context.Background(), d.GuildID, d.ID, grantsAdmin)
 				}
 			case "GUILD_MEMBER_UPDATE":

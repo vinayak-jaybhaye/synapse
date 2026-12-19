@@ -53,10 +53,7 @@ func (s *service) checkPermissions(ctx context.Context, guildID, userID int64, p
 		return false, err
 	}
 
-	var combined permissions.Permission
-	for _, rl := range rlist {
-		combined |= permissions.Permission(rl.Permissions)
-	}
+	combined := roles.ResolveMemberPermissions(rlist)
 
 	return permissions.HasPermission(combined, perm), nil
 }
