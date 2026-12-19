@@ -46,8 +46,8 @@ Clients must also send application-level `HEARTBEAT` payloads. The Gateway respo
 The `readPump` parses incoming payloads and routes them via `handleMessage(raw []byte)`:
 - `HEARTBEAT`: Responds with `HEARTBEAT_ACK` immediately and resets the `pongWait` read deadline. If the user is authenticated, calls `presence.MarkOnline()`, which purges expired connections in their ZSET, refreshes the TTL, and broadcasts `PRESENCE_UPDATE (online)` if they transitioned from zero connections.
 - `IDENTIFY`: Authenticates and initializes session state.
-- `TYPING_START`: Rate-limited (3s per channel). Publishes typing events directly to the Redis `channel:<channel_id>` pub/sub stream.
-- `REQUEST_GUILD_PRESENCE`: Rate-limited (5s per guild). Queries PostgreSQL for all members of a guild, performs a pipelined Redis `ZCOUNT` across all members to check online status, and returns a `GUILD_PRESENCE_BULK` payload.
+- `TYPING_START`: Requires an authenticated connection subscribed to the requested channel, then verifies current sender access in PostgreSQL before publishing to the Redis `channel:<channel_id>` stream. Guild text channels require `VIEW_CHANNEL` and `SEND_MESSAGES`. DMs require conversation membership and no block in either direction. Typing requests are rate-limited to one authorization attempt per 250ms per connection and one per 3s per channel. Requests during subscription reconciliation are dropped.
+- `REQUEST_GUILD_PRESENCE`: Requires an authenticated guild subscriber and current membership or ownership in PostgreSQL. Rate-limited (5s per guild), it queries the member list, performs a pipelined Redis `ZCOUNT` across members and returns a `GUILD_PRESENCE_BULK` payload.
 
 ## Disconnection Flow
 When a connection is lost (or closed unexpectedly), the `defer` block in `readPump()` cleans up the state:

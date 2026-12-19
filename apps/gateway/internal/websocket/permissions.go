@@ -32,7 +32,7 @@ func resolveSubscriptions(ctx context.Context, db *sql.DB, userIDs []int64) (map
 		result[userID] = subscriptionSnapshot{}
 	}
 	seenGuilds := make(map[[2]int64]bool)
-	err := readPermissionRows(ctx, db, userIDs, 0, func(row permissionRow) {
+	err := readPermissionRows(ctx, db, permissionRowsQuery, userIDs, 0, func(row permissionRow) {
 		snapshot := result[row.userID]
 		if row.guildID.Valid {
 			key := [2]int64{row.userID, row.guildID.Int64}
@@ -62,14 +62,7 @@ type permissionRow struct {
 	mask               permissions.Permission
 }
 
-// readPermissionRows evaluates membership, roles and overrides from a single
-// PostgreSQL statement. A channel ID limits the lookup to that channel's guild
-// or DM, so fan-out does not resolve every subscription on every message.
-func readPermissionRows(ctx context.Context, db *sql.DB, userIDs []int64, channelID int64, visit func(permissionRow)) error {
-	if len(userIDs) == 0 {
-		return nil
-	}
-	query := `
+const permissionRowsQuery = `
 		WITH memberships AS (
 			SELECT gm.user_id, g.id AS guild_id, g.owner_id
 			FROM guild_members gm
@@ -117,6 +110,14 @@ func readPermissionRows(ctx context.Context, db *sql.DB, userIDs []int64, channe
 		CROSS JOIN LATERAL (VALUES (dc.user1_id), (dc.user2_id)) AS u(user_id)
 		WHERE u.user_id = ANY($1) AND c.guild_id IS NULL AND c.deleted_at IS NULL AND ($2::bigint = 0 OR c.id = $2)
 	`
+
+// readPermissionRows evaluates membership, roles and overrides from a single
+// PostgreSQL statement. A channel ID limits the lookup to that channel's guild
+// or DM, so fan-out does not resolve every subscription on every message.
+func readPermissionRows(ctx context.Context, db *sql.DB, query string, userIDs []int64, channelID int64, visit func(permissionRow)) error {
+	if len(userIDs) == 0 {
+		return nil
+	}
 	rows, err := db.QueryContext(ctx, query, pq.Array(userIDs), channelID)
 	if err != nil {
 		return err
@@ -160,7 +161,7 @@ func ResolveChannelAccessBatch(ctx context.Context, db *sql.DB, userIDs []int64,
 	if channelID <= 0 {
 		return result, nil
 	}
-	err := readPermissionRows(ctx, db, userIDs, channelID, func(row permissionRow) {
+	err := readPermissionRows(ctx, db, permissionRowsQuery, userIDs, channelID, func(row permissionRow) {
 		if row.channelID.Valid && row.channelID.Int64 == channelID {
 			result[row.userID] = row.mask
 		}
@@ -169,6 +170,40 @@ func ResolveChannelAccessBatch(ctx context.Context, db *sql.DB, userIDs []int64,
 		return nil, err
 	}
 	return result, nil
+}
+
+// Typing is permitted only in text channels and direct conversations with no
+// block in either direction. Apply these filters to the same permission query
+// so type, membership, roles and blocks are read in one database snapshot.
+const typingPermissionRowsQuery = `
+	SELECT resolved.* FROM (` + permissionRowsQuery + `
+	) AS resolved(user_id, guild_id, channel_id, is_owner, base, everyone_allow, everyone_deny, roles_allow, roles_deny)
+	JOIN channels c ON c.id = resolved.channel_id
+	WHERE (c.guild_id IS NOT NULL AND c.type = 0)
+	   OR (c.guild_id IS NULL AND c.type = 3 AND NOT EXISTS (
+		SELECT 1 FROM direct_conversations dc
+		JOIN user_blocks b ON (b.blocker_id = dc.user1_id AND b.blocked_id = dc.user2_id)
+		                  OR (b.blocker_id = dc.user2_id AND b.blocked_id = dc.user1_id)
+		WHERE dc.channel_id = c.id
+	   ))
+`
+
+func resolveTypingAccess(ctx context.Context, db *sql.DB, userID, channelID int64) (bool, error) {
+	if userID <= 0 || channelID <= 0 {
+		return false, nil
+	}
+	allowed := false
+	err := readPermissionRows(ctx, db, typingPermissionRowsQuery, []int64{userID}, channelID, func(row permissionRow) {
+		if row.userID == userID && row.channelID.Valid && row.channelID.Int64 == channelID {
+			// The query has already verified direct-conversation participation
+			// and blocking. Guild channels require both view and send permissions.
+			allowed = !row.guildID.Valid || permissions.HasAllPermissions(row.mask, permissions.VIEW_CHANNEL, permissions.SEND_MESSAGES)
+		}
+	})
+	if err != nil {
+		return false, err
+	}
+	return allowed, nil
 }
 
 // resolveGuildAccess checks the active guild and membership in the same query.

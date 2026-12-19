@@ -266,6 +266,14 @@ func (h *Hub) canDeliver(client *Client, frame outboundFrame) bool {
 	}
 }
 
+// hasChannelSubscription checks the active route without waiting for a pending
+// reconciliation. Ephemeral inbound events can be dropped during a refresh.
+func (h *Hub) hasChannelSubscription(client *Client, channelID int64) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.channelClients[channelID][client]
+}
+
 func (h *Hub) subscriptions(client *Client) subscriptionSnapshot {
 	h.mu.RLock()
 	defer h.mu.RUnlock()

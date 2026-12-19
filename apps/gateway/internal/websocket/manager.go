@@ -22,10 +22,12 @@ import (
 
 // WebSocket Timing and Size Limits
 const (
-	writeWait      = 10 * time.Second // Write timeout
-	pongWait       = 60 * time.Second // Pong timeout
-	pingPeriod     = 50 * time.Second // Must be less than pongWait
-	maxMessageSize = 8192             // Maximum frame size 8KB
+	writeWait                = 10 * time.Second // Write timeout
+	pongWait                 = 60 * time.Second // Pong timeout
+	pingPeriod               = 50 * time.Second // Must be less than pongWait
+	maxMessageSize           = 8192             // Maximum frame size 8KB
+	typingChannelInterval    = 3 * time.Second
+	typingConnectionInterval = 250 * time.Millisecond
 )
 
 // MessageType mirrors the event type discriminator used on the wire.
@@ -56,20 +58,21 @@ type OutboundMessage struct {
 // Client represents a single active WebSocket client connection.
 // It maintains connection state, subscription lists, and write channels.
 type Client struct {
-	hub             *Hub               // Reference to the central connection Hub.
-	conn            *websocket.Conn    // Underlying WebSocket connection.
-	send            chan outboundFrame // Buffered outbound frames with authorization scope.
-	done            chan struct{}
-	closeOnce       sync.Once
-	userID          int64               // Authenticated user ID (0 if unauthorized).
-	connID          string              // Unique random UUID for this specific connection.
-	channelIDs      []int64             // List of channel IDs the user is currently subscribed to.
-	guildIDs        []int64             // List of guild IDs the user is currently subscribed to.
-	db              *sql.DB             // Postgres connection pool.
-	rdb             *redis.Client       // Redis connection pool.
-	cookieToken     string              // Cached cookie token fallback.
-	lastTyping      map[int64]time.Time // Throttling tracker for typing events per channel.
-	lastPresenceReq map[int64]time.Time // Throttling tracker for REQUEST_GUILD_PRESENCE per guild.
+	hub               *Hub               // Reference to the central connection Hub.
+	conn              *websocket.Conn    // Underlying WebSocket connection.
+	send              chan outboundFrame // Buffered outbound frames with authorization scope.
+	done              chan struct{}
+	closeOnce         sync.Once
+	userID            int64               // Authenticated user ID (0 if unauthorized).
+	connID            string              // Unique random UUID for this specific connection.
+	channelIDs        []int64             // List of channel IDs the user is currently subscribed to.
+	guildIDs          []int64             // List of guild IDs the user is currently subscribed to.
+	db                *sql.DB             // Postgres connection pool.
+	rdb               *redis.Client       // Redis connection pool.
+	cookieToken       string              // Cached cookie token fallback.
+	lastTyping        map[int64]time.Time // Throttling tracker for typing events per channel.
+	lastTypingAttempt time.Time           // Bounds authorization lookups across channels.
+	lastPresenceReq   map[int64]time.Time // Throttling tracker for REQUEST_GUILD_PRESENCE per guild.
 }
 
 var upgrader = websocket.Upgrader{
@@ -310,20 +313,53 @@ func (c *Client) handleTypingStart(data json.RawMessage) {
 	if c.userID == 0 {
 		return
 	}
+	select {
+	case <-c.done:
+		return
+	default:
+	}
 	var payload struct {
 		ChannelID int64 `json:"channel_id,string"`
 	}
-	if err := json.Unmarshal(data, &payload); err != nil {
+	if err := json.Unmarshal(data, &payload); err != nil || payload.ChannelID <= 0 {
 		return
 	}
 
 	now := time.Now()
-	if last, ok := c.lastTyping[payload.ChannelID]; ok {
-		if now.Sub(last) < 3*time.Second {
-			return // Rate limited
+	if now.Sub(c.lastTypingAttempt) < typingConnectionInterval {
+		return
+	}
+	if now.Sub(c.lastTyping[payload.ChannelID]) < typingChannelInterval {
+		return
+	}
+
+	// Reject arbitrary channel IDs before creating rate-limit entries or
+	// querying the database. The snapshot alone cannot authorize a publish.
+	if !c.hub.hasChannelSubscription(c, payload.ChannelID) {
+		return
+	}
+
+	c.lastTypingAttempt = now
+	for channelID, last := range c.lastTyping {
+		if now.Sub(last) >= typingChannelInterval {
+			delete(c.lastTyping, channelID)
 		}
 	}
 	c.lastTyping[payload.ChannelID] = now
+
+	// Typing is ephemeral. Recheck the current sender's access and DM blocks
+	// even when the gateway has not received the permission invalidation yet.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	allowed, err := resolveTypingAccess(ctx, c.db, c.userID, payload.ChannelID)
+	if err != nil || !allowed || ctx.Err() != nil || !c.hub.hasChannelSubscription(c, payload.ChannelID) {
+		return
+	}
+	select {
+	case <-c.done:
+		return
+	default:
+	}
 
 	// Broadcast
 	msg := map[string]any{
@@ -335,7 +371,7 @@ func (c *Client) handleTypingStart(data json.RawMessage) {
 		},
 	}
 	b, _ := json.Marshal(msg)
-	c.rdb.Publish(context.Background(), fmt.Sprintf("channel:%d", payload.ChannelID), string(b))
+	c.rdb.Publish(ctx, fmt.Sprintf("channel:%d", payload.ChannelID), string(b))
 }
 
 func (c *Client) fanoutPresence(status string) {
