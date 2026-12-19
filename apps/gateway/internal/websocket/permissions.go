@@ -24,6 +24,108 @@ func HasPermission(effective Permission, required Permission) bool {
 	return effective&ADMINISTRATOR != 0 || effective&required != 0
 }
 
+// applyChannelOverrides applies the default role override, followed by the
+// combined overrides of the user's other roles. Administrators bypass both.
+func applyChannelOverrides(base, everyoneAllow, everyoneDeny, rolesAllow, rolesDeny Permission) Permission {
+	if HasPermission(base, ADMINISTRATOR) {
+		return base
+	}
+	base &^= everyoneDeny
+	base |= everyoneAllow
+	base &^= rolesDeny
+	base |= rolesAllow
+	return base
+}
+
+// ResolveInitialSubscriptions resolves all visible channels and guild memberships
+// for one user in a single database snapshot. Only the user's assigned roles and
+// each guild's default role contribute to the permission aggregates.
+func ResolveInitialSubscriptions(ctx context.Context, db *sql.DB, userID int64) (channelIDs, guildIDs []int64, err error) {
+	query := `
+		WITH memberships AS (
+			SELECT g.id AS guild_id, g.owner_id
+			FROM guild_members gm
+			JOIN guilds g ON g.id = gm.guild_id
+			WHERE gm.user_id = $1 AND g.deleted_at IS NULL
+		), user_roles AS (
+			SELECT r.guild_id, r.id, r.permissions, r.is_default
+			FROM roles r
+			JOIN memberships m ON m.guild_id = r.guild_id
+			WHERE r.is_default IS TRUE OR EXISTS (
+				SELECT 1 FROM member_roles mr
+				WHERE mr.guild_id = r.guild_id AND mr.role_id = r.id AND mr.user_id = $1
+			)
+		), guild_permissions AS (
+			SELECT guild_id, bit_or(permissions) AS permissions
+			FROM user_roles
+			GROUP BY guild_id
+		), channel_overrides AS (
+			SELECT c.id AS channel_id,
+				bit_or(o.allow_permissions) FILTER (WHERE r.is_default IS TRUE) AS everyone_allow,
+				bit_or(o.deny_permissions) FILTER (WHERE r.is_default IS TRUE) AS everyone_deny,
+				bit_or(o.allow_permissions) FILTER (WHERE r.is_default IS NOT TRUE) AS roles_allow,
+				bit_or(o.deny_permissions) FILTER (WHERE r.is_default IS NOT TRUE) AS roles_deny
+			FROM channel_role_permissions o
+			JOIN channels c ON c.id = o.channel_id
+			JOIN user_roles r ON r.id = o.role_id AND r.guild_id = c.guild_id
+			WHERE c.deleted_at IS NULL
+			GROUP BY c.id
+		)
+		SELECT m.guild_id, c.id, m.owner_id = $1,
+			COALESCE(gp.permissions, 0), COALESCE(o.everyone_allow, 0), COALESCE(o.everyone_deny, 0),
+			COALESCE(o.roles_allow, 0), COALESCE(o.roles_deny, 0)
+		FROM memberships m
+		LEFT JOIN guild_permissions gp ON gp.guild_id = m.guild_id
+		LEFT JOIN channels c ON c.guild_id = m.guild_id AND c.deleted_at IS NULL
+		LEFT JOIN channel_overrides o ON o.channel_id = c.id
+		UNION ALL
+		SELECT NULL, c.id, FALSE, 0, 0, 0, 0, 0
+		FROM direct_conversations dc
+		JOIN channels c ON c.id = dc.channel_id
+		WHERE (dc.user1_id = $1 OR dc.user2_id = $1)
+			AND c.guild_id IS NULL AND c.deleted_at IS NULL
+	`
+	rows, err := db.QueryContext(ctx, query, userID)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+
+	seenGuilds := make(map[int64]bool)
+	for rows.Next() {
+		var guildID, channelID sql.NullInt64
+		var isOwner bool
+		var base, everyoneAllow, everyoneDeny, rolesAllow, rolesDeny int64
+		if err := rows.Scan(&guildID, &channelID, &isOwner, &base, &everyoneAllow, &everyoneDeny, &rolesAllow, &rolesDeny); err != nil {
+			return nil, nil, err
+		}
+
+		if guildID.Valid && !seenGuilds[guildID.Int64] {
+			guildIDs = append(guildIDs, guildID.Int64)
+			seenGuilds[guildID.Int64] = true
+		}
+		if !channelID.Valid {
+			continue
+		}
+
+		// DM rows have already been restricted to the user's active conversations.
+		if !guildID.Valid || isOwner {
+			channelIDs = append(channelIDs, channelID.Int64)
+			continue
+		}
+
+		mask := applyChannelOverrides(Permission(base), Permission(everyoneAllow), Permission(everyoneDeny), Permission(rolesAllow), Permission(rolesDeny))
+		if HasPermission(mask, VIEW_CHANNEL) {
+			channelIDs = append(channelIDs, channelID.Int64)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+
+	return channelIDs, guildIDs, nil
+}
+
 // ResolveChannelAccess computes the final effective permission bitmask for a specific user in a channel.
 // The computation follows standard priority rules:
 //  1. Guild Owner: Instantly gets ADMINISTRATOR permission (wildcard).
@@ -151,14 +253,8 @@ func ResolveChannelAccess(ctx context.Context, db *sql.DB, userID, channelID int
 		}
 	}
 
-	// 1. Apply default (@everyone) role overrides first (deny, then allow).
-	if o, ok := overridesMap[defaultRoleID]; ok {
-		mask &^= Permission(o.deny) // Clear denied bits
-		mask |= Permission(o.allow) // Set allowed bits
-	}
-
-	// 2. Apply user custom roles overrides. Denied/allowed bits are aggregated across all custom roles,
-	// and then applied in the order of deny-then-allow.
+	// Aggregate the custom role overrides and apply the common precedence rules.
+	defaultOverride := overridesMap[defaultRoleID]
 	var rolesAllow, rolesDeny Permission
 	for rid, o := range overridesMap {
 		if rid != defaultRoleID && userRoleIDs[rid] {
@@ -167,10 +263,7 @@ func ResolveChannelAccess(ctx context.Context, db *sql.DB, userID, channelID int
 		}
 	}
 
-	mask &^= rolesDeny
-	mask |= rolesAllow
-
-	return mask, nil
+	return applyChannelOverrides(mask, Permission(defaultOverride.allow), Permission(defaultOverride.deny), rolesAllow, rolesDeny), nil
 }
 
 // ResolveChannelAccessBatch computes permissions for a batch of user IDs on a channel.
@@ -324,13 +417,8 @@ func ResolveChannelAccessBatch(ctx context.Context, db *sql.DB, userIDs []int64,
 			continue
 		}
 
-		// Apply default (@everyone) role overrides
-		if o, ok := overridesMap[defaultRoleID]; ok {
-			mask &^= Permission(o.deny)
-			mask |= Permission(o.allow)
-		}
-
-		// Apply custom role overrides (union allowed & denied, then deny-then-allow)
+		// Aggregate the custom role overrides and apply the common precedence rules.
+		defaultOverride := overridesMap[defaultRoleID]
 		var rolesAllow, rolesDeny Permission
 		for _, rid := range userRoles[uid] {
 			if rid != defaultRoleID {
@@ -341,10 +429,7 @@ func ResolveChannelAccessBatch(ctx context.Context, db *sql.DB, userIDs []int64,
 			}
 		}
 
-		mask &^= rolesDeny
-		mask |= rolesAllow
-
-		result[uid] = mask
+		result[uid] = applyChannelOverrides(mask, Permission(defaultOverride.allow), Permission(defaultOverride.deny), rolesAllow, rolesDeny)
 	}
 
 	return result, nil

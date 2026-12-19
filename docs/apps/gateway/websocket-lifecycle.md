@@ -29,7 +29,7 @@ stateDiagram-v2
 ```
 
 1. **Validation**: The payload token (or cached cookie token) is validated against the PostgreSQL `sessions` table via `auth.ValidateSession`. This checks for token validity, expiration, and revoked devices.
-2. **Initial State Fetch**: Once authenticated, the Gateway queries PostgreSQL to discover which channels and guilds the user is a member of.
+2. **Initial State Fetch**: Once authenticated, the Gateway calls `ResolveInitialSubscriptions` to load guild membership and effective channel permissions in one PostgreSQL query. It includes visible guild channels and active direct conversations belonging to the user. If authorization fails, it closes the connection before registering with the Hub.
 3. **Hub Registration**: The client's connection UUID (`connID`), User ID, `channelIDs`, and `guildIDs` are attached to a `Client` struct, which is then sent to the `Hub` via the `Register` channel.
 4. **Ready Frame**: The client receives a `READY` dispatch containing their `user_id` and authorized channel/guild arrays.
 5. **Presence Trigger**: The user's online status is registered in Redis (`presence.MarkOnline`), and a `PRESENCE_UPDATE` is fanned out to all their guilds and channels.

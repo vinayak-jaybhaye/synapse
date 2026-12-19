@@ -223,6 +223,11 @@ func (c *Client) handleMessage(raw []byte) {
 }
 
 func (c *Client) handleIdentify(data json.RawMessage) {
+	// An identified connection is bound to its original user and subscriptions.
+	if c.userID != 0 {
+		return
+	}
+
 	var payload struct {
 		Token string `json:"token"`
 	}
@@ -242,47 +247,12 @@ func (c *Client) handleIdentify(data json.RawMessage) {
 		return
 	}
 
-	// Fetch channels
-	queryCh := `
-		SELECT c.id 
-		FROM channels c
-		JOIN guild_members gm ON c.guild_id = gm.guild_id
-		WHERE gm.user_id = $1
-		UNION
-		SELECT channel_id 
-		FROM direct_conversations 
-		WHERE user1_id = $1 OR user2_id = $1
-	`
-	rowsCh, err := c.db.Query(queryCh, userID)
+	// Resolve authorized channels before registering with the hub.
+	channelIDs, guildIDs, err := ResolveInitialSubscriptions(context.Background(), c.db, userID)
 	if err != nil {
+		slog.Error("gateway: failed to resolve initial subscriptions", "userID", userID, "err", err)
 		c.conn.Close()
 		return
-	}
-	defer rowsCh.Close()
-
-	var channelIDs []int64
-	for rowsCh.Next() {
-		var id int64
-		if err := rowsCh.Scan(&id); err == nil {
-			channelIDs = append(channelIDs, id)
-		}
-	}
-
-	// Fetch guilds
-	queryGd := `SELECT guild_id FROM guild_members WHERE user_id = $1`
-	rowsGd, err := c.db.Query(queryGd, userID)
-	if err != nil {
-		c.conn.Close()
-		return
-	}
-	defer rowsGd.Close()
-
-	var guildIDs []int64
-	for rowsGd.Next() {
-		var id int64
-		if err := rowsGd.Scan(&id); err == nil {
-			guildIDs = append(guildIDs, id)
-		}
 	}
 
 	c.userID = userID

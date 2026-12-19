@@ -23,7 +23,7 @@ sequenceDiagram
     Gateway->>PG: SELECT * FROM sessions WHERE token = $1
     PG-->>Gateway: Session Valid (User ID: 123)
     
-    Gateway->>PG: ResolveChannelAccessBatch(User ID: 123)
+    Gateway->>PG: ResolveInitialSubscriptions(User ID: 123)
     PG-->>Gateway: Return authorized channels [101, 102]
     
     Gateway->>Hub: Register Client (UserID: 123, Channels: [101, 102])
