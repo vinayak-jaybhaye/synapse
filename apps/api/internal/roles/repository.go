@@ -3,8 +3,13 @@ package roles
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
+
+	"github.com/synapse/api/internal/events"
+	"github.com/synapse/api/internal/snowflake"
 )
 
 type Repository interface {
@@ -12,7 +17,7 @@ type Repository interface {
 	ListRoles(ctx context.Context, guildID int64) ([]Role, error)
 	Create(ctx context.Context, role *Role) error
 	Update(ctx context.Context, role *Role) error
-	Delete(ctx context.Context, id int64) error
+	Delete(ctx context.Context, guildID, id int64) error
 	AddMemberRole(ctx context.Context, guildID, userID, roleID int64) error
 	RemoveMemberRole(ctx context.Context, guildID, userID, roleID int64) error
 	GetMemberRoles(ctx context.Context, guildID, userID int64) ([]Role, error)
@@ -63,50 +68,72 @@ func (r *pgRepository) ListRoles(ctx context.Context, guildID int64) ([]Role, er
 	return list, nil
 }
 
-func (r *pgRepository) Create(ctx context.Context, rl *Role) error {
-	query := `INSERT INTO roles (id, guild_id, name, color, position, permissions, is_default, is_hoisted, version) 
-	          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`
-	_, err := r.db.ExecContext(ctx, query, rl.ID, rl.GuildID, rl.Name, rl.Color, rl.Position, rl.Permissions, rl.IsDefault, rl.IsHoisted, rl.Version)
+// mutateWithEvent commits each role mutation and its invalidation event atomically.
+// Idempotent assignment/removal retries only produce events when data changes.
+func (r *pgRepository) mutateWithEvent(ctx context.Context, guildID int64, eventType string, payload any, query string, args ...any) error {
+	data, err := json.Marshal(payload)
 	if err != nil {
-		return fmt.Errorf("failed to insert role: %w", err)
+		return err
 	}
-	return nil
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	result, err := tx.ExecContext(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if changed > 0 {
+		_, err = tx.ExecContext(ctx, `
+			INSERT INTO outbox_events (id, aggregate_type, aggregate_id, event_type, payload, status, partition_key)
+			VALUES ($1, 'guild', $2, $3, $4, 0, $5)
+		`, snowflake.GenerateID(), guildID, eventType, data, int16(guildID%16))
+		if err != nil {
+			return fmt.Errorf("failed to insert role outbox event: %w", err)
+		}
+	}
+	return tx.Commit()
+}
+
+func (r *pgRepository) Create(ctx context.Context, rl *Role) error {
+	query := `INSERT INTO roles (id, guild_id, name, color, position, permissions, is_default, is_hoisted, version)
+	          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`
+	return r.mutateWithEvent(ctx, rl.GuildID, events.GuildRoleCreate, rl, query,
+		rl.ID, rl.GuildID, rl.Name, rl.Color, rl.Position, rl.Permissions, rl.IsDefault, rl.IsHoisted, rl.Version)
 }
 
 func (r *pgRepository) Update(ctx context.Context, rl *Role) error {
-	query := `UPDATE roles SET name = $1, color = $2, position = $3, permissions = $4, is_hoisted = $5, version = version + 1 WHERE id = $6`
-	_, err := r.db.ExecContext(ctx, query, rl.Name, rl.Color, rl.Position, rl.Permissions, rl.IsHoisted, rl.ID)
-	if err != nil {
-		return fmt.Errorf("failed to update role: %w", err)
+	query := `UPDATE roles SET name = $1, color = $2, position = $3, permissions = $4, is_hoisted = $5, version = version + 1 WHERE id = $6 AND guild_id = $7`
+	payload := map[string]string{
+		"id": strconv.FormatInt(rl.ID, 10), "guild_id": strconv.FormatInt(rl.GuildID, 10),
+		"permissions": strconv.FormatInt(rl.Permissions, 10),
 	}
-	return nil
+	return r.mutateWithEvent(ctx, rl.GuildID, events.GuildRoleUpdate, payload, query,
+		rl.Name, rl.Color, rl.Position, rl.Permissions, rl.IsHoisted, rl.ID, rl.GuildID)
 }
 
-func (r *pgRepository) Delete(ctx context.Context, id int64) error {
-	query := `DELETE FROM roles WHERE id = $1`
-	_, err := r.db.ExecContext(ctx, query, id)
-	if err != nil {
-		return fmt.Errorf("failed to delete role: %w", err)
-	}
-	return nil
+func (r *pgRepository) Delete(ctx context.Context, guildID, id int64) error {
+	payload := map[string]string{"id": strconv.FormatInt(id, 10), "guild_id": strconv.FormatInt(guildID, 10)}
+	return r.mutateWithEvent(ctx, guildID, events.GuildRoleDelete, payload,
+		`DELETE FROM roles WHERE id = $1 AND guild_id = $2`, id, guildID)
 }
 
 func (r *pgRepository) AddMemberRole(ctx context.Context, guildID, userID, roleID int64) error {
-	query := `INSERT INTO member_roles (guild_id, user_id, role_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`
-	_, err := r.db.ExecContext(ctx, query, guildID, userID, roleID)
-	if err != nil {
-		return fmt.Errorf("failed to add member role: %w", err)
-	}
-	return nil
+	payload := map[string]string{"guild_id": strconv.FormatInt(guildID, 10), "user_id": strconv.FormatInt(userID, 10)}
+	return r.mutateWithEvent(ctx, guildID, events.GuildMemberUpdate, payload,
+		`INSERT INTO member_roles (guild_id, user_id, role_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, guildID, userID, roleID)
 }
 
 func (r *pgRepository) RemoveMemberRole(ctx context.Context, guildID, userID, roleID int64) error {
-	query := `DELETE FROM member_roles WHERE guild_id = $1 AND user_id = $2 AND role_id = $3`
-	_, err := r.db.ExecContext(ctx, query, guildID, userID, roleID)
-	if err != nil {
-		return fmt.Errorf("failed to remove member role: %w", err)
-	}
-	return nil
+	payload := map[string]string{"guild_id": strconv.FormatInt(guildID, 10), "user_id": strconv.FormatInt(userID, 10)}
+	return r.mutateWithEvent(ctx, guildID, events.GuildMemberUpdate, payload,
+		`DELETE FROM member_roles WHERE guild_id = $1 AND user_id = $2 AND role_id = $3`, guildID, userID, roleID)
 }
 
 func (r *pgRepository) GetMemberRoles(ctx context.Context, guildID, userID int64) ([]Role, error) {

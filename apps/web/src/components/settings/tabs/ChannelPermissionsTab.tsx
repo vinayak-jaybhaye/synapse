@@ -12,7 +12,9 @@ export default function ChannelPermissionsTab({ channelId }: { channelId: string
   const { activeGuildId } = useGuildStore();
   const { roles } = useRoles(activeGuildId || undefined);
   const { channels } = useChannels(activeGuildId || undefined);
-  const { permissions, updatePermission, deletePermission } = useChannelPermissions(channelId);
+  const { permissions, isFetching, isUpdating, error, updatePermission, deletePermission } =
+    useChannelPermissions(channelId);
+  const editingDisabled = isFetching || isUpdating || !!error;
 
   const channel = channels.find((c) => c.id === channelId);
   let channelTypeStr: "text" | "voice" | "category" | null = null;
@@ -43,7 +45,7 @@ export default function ChannelPermissionsTab({ channelId }: { channelId: string
   const denyPerms = selectedOverrides ? BigInt(selectedOverrides.deny_permissions) : 0n;
 
   const handleToggle = async (bit: bigint, state: "allow" | "deny" | "default") => {
-    if (!selectedRoleId) return;
+    if (!selectedRoleId || editingDisabled) return;
 
     let newAllow = allowPerms;
     let newDeny = denyPerms;
@@ -82,6 +84,7 @@ export default function ChannelPermissionsTab({ channelId }: { channelId: string
           <p className="text-[11px] text-text-muted mt-0.5">
             Override default server permissions for this channel.
           </p>
+        {error && <p className="text-xs text-red-400 mt-1">Unable to load channel permissions.</p>}
         </div>
       </div>
 
@@ -146,6 +149,7 @@ export default function ChannelPermissionsTab({ channelId }: { channelId: string
                       <div className="flex items-center bg-bg-tertiary rounded border border-border-custom p-0.5 shrink-0 w-fit">
                         {/* Deny */}
                         <button
+                          disabled={editingDisabled}
                           onClick={() => handleToggle(p.bit, "deny")}
                           className={`p-1 rounded transition-colors cursor-pointer border ${
                             isDenied
@@ -159,6 +163,7 @@ export default function ChannelPermissionsTab({ channelId }: { channelId: string
                         <div className="w-[1px] h-3 bg-border-custom/60 mx-0.5" />
                         {/* Inherit / Default */}
                         <button
+                          disabled={editingDisabled}
                           onClick={() => handleToggle(p.bit, "default")}
                           className={`p-1 rounded transition-colors cursor-pointer border ${
                             !isAllowed && !isDenied
@@ -172,6 +177,7 @@ export default function ChannelPermissionsTab({ channelId }: { channelId: string
                         <div className="w-[1px] h-3 bg-border-custom/60 mx-0.5" />
                         {/* Allow */}
                         <button
+                          disabled={editingDisabled}
                           onClick={() => handleToggle(p.bit, "allow")}
                           className={`p-1 rounded transition-colors cursor-pointer border ${
                             isAllowed

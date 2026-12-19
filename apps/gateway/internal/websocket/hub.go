@@ -3,741 +3,408 @@ package websocket
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
-	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/synapse/permissions"
 )
 
-type ChannelMessage struct {
-	ChannelID int64
-	Payload   []byte
-}
-
-type GuildMessage struct {
-	GuildID int64
-	Payload []byte
+// Scoped messages are checked again before the writer sends them, so queued
+// channel or guild events cannot survive a subscription revocation.
+type outboundFrame struct {
+	payload   []byte
+	channelID int64
+	guildID   int64
 }
 
 type Hub struct {
-	// clients: A master mapping of every active Client connected to this server to a boolean.
-	// <Client, bool>
-	clients map[*Client]bool
-	// channelClients: Maps a channel ID to a set of Clients currently subscribed/authorized to view it.
-	// <CHANNELID, <Client, bool>>
+	clients        map[*Client]bool
 	channelClients map[int64]map[*Client]bool
-	// guildClients: Maps a guild ID to a set of Clients currently connected to that guild.
-	// <GUILDID, <Client, bool>>
-	guildClients map[int64]map[*Client]bool
-	DB           *sql.DB
+	guildClients   map[int64]map[*Client]bool
+	revalidating   map[*Client]chan struct{}
+	DB             *sql.DB
 
 	mu sync.RWMutex
-
-	Register         chan *Client
-	Unregister       chan *Client
-	BroadcastChannel chan ChannelMessage
-	BroadcastGuild   chan GuildMessage
+	// Serialize initial registration and event reconciliation so a connection
+	// cannot register an older snapshot while a permission event is processed.
+	subscriptionMu sync.RWMutex
 }
 
 func NewHub(db *sql.DB) *Hub {
 	return &Hub{
-		clients:          make(map[*Client]bool),
-		channelClients:   make(map[int64]map[*Client]bool),
-		guildClients:     make(map[int64]map[*Client]bool),
-		DB:               db,
-		Register:         make(chan *Client, 64),
-		Unregister:       make(chan *Client, 64),
-		BroadcastChannel: make(chan ChannelMessage, 512),
-		BroadcastGuild:   make(chan GuildMessage, 512),
+		clients:        make(map[*Client]bool),
+		channelClients: make(map[int64]map[*Client]bool),
+		guildClients:   make(map[int64]map[*Client]bool),
+		revalidating:   make(map[*Client]chan struct{}),
+		DB:             db,
 	}
 }
 
-func (h *Hub) Run() {
-	for {
-		select {
-		case client := <-h.Register:
-			h.mu.Lock()
-			h.clients[client] = true
-			for _, cid := range client.channelIDs {
-				if h.channelClients[cid] == nil {
-					h.channelClients[cid] = make(map[*Client]bool)
-				}
-				h.channelClients[cid][client] = true
-			}
-			for _, gid := range client.guildIDs {
-				if h.guildClients[gid] == nil {
-					h.guildClients[gid] = make(map[*Client]bool)
-				}
-				h.guildClients[gid][client] = true
-			}
-			h.mu.Unlock()
-			slog.Debug("gateway: client registered", "userID", client.userID)
+func (h *Hub) register(ctx context.Context, client *Client, userID int64) error {
+	h.subscriptionMu.RLock()
+	defer h.subscriptionMu.RUnlock()
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
 
-		case client := <-h.Unregister:
-			h.mu.Lock()
-			if _, ok := h.clients[client]; ok {
-				delete(h.clients, client)
-				for _, cid := range client.channelIDs {
-					delete(h.channelClients[cid], client)
-					if len(h.channelClients[cid]) == 0 {
-						delete(h.channelClients, cid)
-					}
-				}
-				for _, gid := range client.guildIDs {
-					delete(h.guildClients[gid], client)
-					if len(h.guildClients[gid]) == 0 {
-						delete(h.guildClients, gid)
-					}
-				}
-				close(client.send)
-			}
-			h.mu.Unlock()
-			slog.Debug("gateway: client unregistered", "userID", client.userID)
-
-		case msg := <-h.BroadcastChannel:
-			h.mu.RLock()
-			var targets []*Client
-			for client := range h.channelClients[msg.ChannelID] {
-				targets = append(targets, client)
-			}
-			h.mu.RUnlock()
-
-			for _, client := range targets {
-				select {
-				case client.send <- msg.Payload:
-				default:
-					h.Unregister <- client
-				}
-			}
-
-		case msg := <-h.BroadcastGuild:
-			h.mu.RLock()
-			var targets []*Client
-			for client := range h.guildClients[msg.GuildID] {
-				targets = append(targets, client)
-			}
-			h.mu.RUnlock()
-
-			for _, client := range targets {
-				select {
-				case client.send <- msg.Payload:
-				default:
-					h.Unregister <- client
-				}
-			}
-		}
+	channels, guilds, err := ResolveInitialSubscriptions(ctx, h.DB, userID)
+	if err != nil {
+		return err
 	}
-}
 
-// BroadcastToUser sends a message to all active sessions of a specific user.
-func (h *Hub) BroadcastToUser(userID int64, message []byte) {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-
-	for c := range h.clients {
-		if c.userID == userID {
-			select {
-			case c.send <- message:
-			default:
-				h.Unregister <- c
-			}
-		}
-	}
-}
-
-// BroadcastToChannel sends a message to all clients subscribed to a specific channel.
-func (h *Hub) BroadcastToChannel(channelID int64, payload []byte) {
-	h.BroadcastChannel <- ChannelMessage{ChannelID: channelID, Payload: payload}
-}
-
-func (h *Hub) BroadcastToGuild(guildID int64, payload []byte) {
-	h.BroadcastGuild <- GuildMessage{GuildID: guildID, Payload: payload}
-}
-
-// HandleChannelPermissionsUpdate processes real-time channel role permissions changes.
-// It recalculates channel access for all connected members in the guild in a single batch database lookup.
-// If a user loses view access to the channel, it unsubscribes them from the channel and sends them a targeted
-// lost-access notification (CHANNEL_DELETE payload).
-// If a user gains view access, it dynamically registers them.
-func (h *Hub) HandleChannelPermissionsUpdate(ctx context.Context, guildID, channelID int64, isRestricted bool) {
-	// Query currently connected clients for the guild using read lock.
 	h.mu.Lock()
-	var clients []*Client
-	for c := range h.guildClients[guildID] {
-		clients = append(clients, c)
+	defer h.mu.Unlock()
+	client.userID = userID
+	h.clients[client] = true
+	h.attachLocked(client, subscriptionSnapshot{channelIDs: channels, guildIDs: guilds})
+	h.sendLocked(client, outboundFrame{payload: mustMarshal(map[string]any{
+		"op": "DISPATCH", "t": "READY",
+		"d": map[string]any{"user_id": userID, "channels": channels, "guilds": guilds},
+	})})
+	if h.clients[client] {
+		h.sendSnapshotLocked(client, 0)
 	}
-	h.mu.Unlock()
+	return nil
+}
 
+// attachLocked installs a complete authorization snapshot. The caller holds mu.
+func (h *Hub) attachLocked(client *Client, snapshot subscriptionSnapshot) {
+	client.channelIDs = snapshot.channelIDs
+	client.guildIDs = snapshot.guildIDs
+	for _, id := range snapshot.channelIDs {
+		if h.channelClients[id] == nil {
+			h.channelClients[id] = make(map[*Client]bool)
+		}
+		h.channelClients[id][client] = true
+	}
+	for _, id := range snapshot.guildIDs {
+		if h.guildClients[id] == nil {
+			h.guildClients[id] = make(map[*Client]bool)
+		}
+		h.guildClients[id][client] = true
+	}
+	h.finishRevalidationLocked(client)
+}
+
+func (h *Hub) finishRevalidationLocked(client *Client) {
+	if done := h.revalidating[client]; done != nil {
+		close(done)
+		delete(h.revalidating, client)
+	}
+}
+
+// detachLocked suspends routing without discarding the client's last snapshot.
+func (h *Hub) detachLocked(client *Client) {
+	for _, id := range client.channelIDs {
+		delete(h.channelClients[id], client)
+		if len(h.channelClients[id]) == 0 {
+			delete(h.channelClients, id)
+		}
+	}
+	for _, id := range client.guildIDs {
+		delete(h.guildClients[id], client)
+		if len(h.guildClients[id]) == 0 {
+			delete(h.guildClients, id)
+		}
+	}
+}
+
+func (h *Hub) unregister(client *Client) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.disconnectLocked(client)
+}
+
+func (h *Hub) disconnectLocked(client *Client) {
+	if h.clients[client] {
+		h.detachLocked(client)
+		delete(h.clients, client)
+	}
+	h.finishRevalidationLocked(client)
+	client.close()
+}
+
+func (h *Hub) sendLocked(client *Client, frame outboundFrame) {
+	if !client.enqueue(frame) {
+		h.disconnectLocked(client)
+	}
+}
+
+func (h *Hub) BroadcastToUser(userID int64, payload []byte) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for client := range h.clients {
+		if client.userID == userID {
+			h.sendLocked(client, outboundFrame{payload: payload})
+		}
+	}
+}
+
+func (h *Hub) BroadcastToChannel(ctx context.Context, channelID int64, payload []byte) {
+	h.broadcastScoped(ctx, outboundFrame{payload: payload, channelID: channelID})
+}
+
+func (h *Hub) BroadcastToGuild(ctx context.Context, guildID int64, payload []byte) {
+	h.broadcastScoped(ctx, outboundFrame{payload: payload, guildID: guildID})
+}
+
+// BroadcastMemberPresence announces an already-online member to local guild
+// subscribers. An old join event must not expose the presence of a former member.
+func (h *Hub) BroadcastMemberPresence(ctx context.Context, guildID, userID int64) {
+	queryCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	access, err := resolveGuildAccess(queryCtx, h.DB, []int64{userID}, guildID)
+	if err != nil || !access[userID] {
+		return
+	}
+	h.BroadcastToGuild(ctx, guildID, mustMarshal(map[string]any{
+		"op": "DISPATCH", "t": "PRESENCE_UPDATE",
+		"d": map[string]string{"user_id": strconv.FormatInt(userID, 10), "status": "online"},
+	}))
+}
+
+// A permission mutation and its invalidation event may race with a message on
+// a different relay partition. Check current access in one database snapshot
+// for the candidate users before enqueuing any scoped event.
+func (h *Hub) broadcastScoped(ctx context.Context, frame outboundFrame) {
+	h.subscriptionMu.Lock()
+	defer h.subscriptionMu.Unlock()
+
+	h.mu.RLock()
+	routes := h.guildClients[frame.guildID]
+	if frame.channelID != 0 {
+		routes = h.channelClients[frame.channelID]
+	}
+	var clients []*Client
+	var userIDs []int64
+	seen := make(map[int64]bool)
+	for client := range routes {
+		clients = append(clients, client)
+		if !seen[client.userID] {
+			userIDs = append(userIDs, client.userID)
+			seen[client.userID] = true
+		}
+	}
+	h.mu.RUnlock()
 	if len(clients) == 0 {
 		return
 	}
+	slices.Sort(userIDs)
 
-	// Deduplicate client user IDs to prepare for the batched permission calculation query.
-	userIDs := make([]int64, 0, len(clients))
-	userIDMap := make(map[int64]bool)
-	for _, c := range clients {
-		if !userIDMap[c.userID] {
-			userIDMap[c.userID] = true
-			userIDs = append(userIDs, c.userID)
-		}
-	}
-
-	// Batch query the database for effective channel access permissions across all active user IDs.
-	perms, err := ResolveChannelAccessBatch(ctx, h.DB, userIDs, channelID)
+	queryCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	allowed, err := h.resolveFrameAccess(queryCtx, frame, userIDs)
 	if err != nil {
-		slog.Error("gateway: failed to resolve channel permissions in update", "err", err, "channelID", channelID)
+		slog.Error("gateway: scoped event authorization failed", "channelID", frame.channelID, "guildID", frame.guildID, "err", err)
+		h.mu.Lock()
+		for _, client := range clients {
+			h.disconnectLocked(client)
+		}
+		h.mu.Unlock()
 		return
 	}
 
-	// Lock the Hub for write access to safely update client subscription lists and client mappings.
+	var revoked []int64
+	for _, userID := range userIDs {
+		if !allowed[userID] {
+			revoked = append(revoked, userID)
+		}
+	}
+	// Repair stale routes immediately, without waiting for an invalidation event.
+	if len(revoked) > 0 {
+		h.reconcileLocked(ctx, frame.guildID, revoked, true)
+	}
+
 	h.mu.Lock()
 	defer h.mu.Unlock()
-
-	// Ensure the inner subscription map for this channel exists.
-	if h.channelClients[channelID] == nil {
-		h.channelClients[channelID] = make(map[*Client]bool)
-	}
-
-	for _, c := range clients {
-		p, ok := perms[c.userID]
-		hasAccess := false
-		if ok {
-			hasAccess = permissions.HasPermission(p, permissions.VIEW_CHANNEL)
-		} else {
-			// If no overrides are set on the channel (isRestricted == false),
-			// all members of the guild are allowed to view this channel by default.
-			hasAccess = !isRestricted
+	for _, client := range clients {
+		if allowed[client.userID] && h.clients[client] {
+			h.sendLocked(client, frame)
 		}
-
-		isSubscribed := h.channelClients[channelID][c]
-
-		if isSubscribed && !hasAccess {
-			// User lost access: unsubscribe them from the channel.
-			delete(h.channelClients[channelID], c)
-
-			// Remove the channel ID from the client's cached subscription slice.
-			var newCIDs []int64
-			for _, cid := range c.channelIDs {
-				if cid != channelID {
-					newCIDs = append(newCIDs, cid)
-				}
-			}
-			c.channelIDs = newCIDs
-
-			// Send the user a targeted "CHANNEL_DELETE" dispatch notice, causing the client
-			// to remove the channel visually from their UI.
-			lostMsg := map[string]any{
-				"op": "DISPATCH",
-				"t":  "CHANNEL_DELETE",
-				"d": map[string]any{
-					"id":       strconv.FormatInt(channelID, 10),
-					"guild_id": strconv.FormatInt(guildID, 10),
-				},
-			}
-			b, _ := json.Marshal(lostMsg)
-			select {
-			case c.send <- b:
-			default:
-			}
-
-		} else if !isSubscribed && hasAccess {
-			// User gained access: subscribe them to the channel.
-			c.channelIDs = append(c.channelIDs, channelID)
-			h.channelClients[channelID][c] = true
-		}
-	}
-
-	// Clean up empty channel mapping from memory.
-	if len(h.channelClients[channelID]) == 0 {
-		delete(h.channelClients, channelID)
 	}
 }
 
-// HandleGuildRoleUpdate processes role permission modifications across the guild.
-// When a role is edited, the permissions change might affect several restricted channels for role holders.
-//
-// Optimized handling:
-//  1. Fetch all members assigned to this role in the guild.
-//  2. Filter currently connected holders of this role.
-//  3. Fetch all restricted channels (channels with custom role overrides) in the guild.
-//  4. If the role update grants ADMINISTRATOR, trigger the fast-path (unconditional subscribe without loop).
-//  5. Otherwise, run the batched permissions check per restricted channel and diff subscriptions.
-func (h *Hub) HandleGuildRoleUpdate(ctx context.Context, guildID, roleID int64, grantsAdmin bool) {
-	// Query database for all users holding this role.
-	rows, err := h.DB.QueryContext(ctx, `
-		SELECT user_id FROM member_roles WHERE guild_id = $1 AND role_id = $2
-	`, guildID, roleID)
+func (h *Hub) resolveFrameAccess(ctx context.Context, frame outboundFrame, userIDs []int64) (map[int64]bool, error) {
+	if frame.channelID == 0 {
+		return resolveGuildAccess(ctx, h.DB, userIDs, frame.guildID)
+	}
+	masks, err := ResolveChannelAccessBatch(ctx, h.DB, userIDs, frame.channelID)
 	if err != nil {
-		slog.Error("gateway: failed to get members for role", "err", err, "roleID", roleID)
-		return
+		return nil, err
 	}
-	defer rows.Close()
-
-	roleHolders := make(map[int64]bool)
-	var holderIDs []int64
-	for rows.Next() {
-		var uid int64
-		if err := rows.Scan(&uid); err == nil {
-			roleHolders[uid] = true
-			holderIDs = append(holderIDs, uid)
-		}
+	allowed := make(map[int64]bool, len(masks))
+	for userID, mask := range masks {
+		allowed[userID] = permissions.HasPermission(mask, permissions.VIEW_CHANNEL)
 	}
+	return allowed, nil
+}
 
-	if len(holderIDs) == 0 {
-		return
+func (h *Hub) canDeliver(client *Client, frame outboundFrame) bool {
+	if frame.channelID == 0 && frame.guildID == 0 {
+		return true
 	}
-
-	// Intersect role holders with active connections.
-	h.mu.RLock()
-	var connectedHolders []*Client
-	for c := range h.guildClients[guildID] {
-		if roleHolders[c.userID] {
-			connectedHolders = append(connectedHolders, c)
-		}
-	}
-	h.mu.RUnlock()
-
-	if len(connectedHolders) == 0 {
-		return
-	}
-
-	// Find all channels that currently contain overrides in this guild.
-	chanRows, err := h.DB.QueryContext(ctx, `
-		SELECT DISTINCT channel_id FROM channel_role_permissions WHERE channel_id IN (
-			SELECT id FROM channels WHERE guild_id = $1 AND deleted_at IS NULL
-		)
-	`, guildID)
-	if err != nil {
-		slog.Error("gateway: failed to get restricted channels", "err", err, "guildID", guildID)
-		return
-	}
-	defer chanRows.Close()
-
-	var restrictedChannels []int64
-	for chanRows.Next() {
-		var cid int64
-		if err := chanRows.Scan(&cid); err == nil {
-			restrictedChannels = append(restrictedChannels, cid)
-		}
-	}
-
-	if len(restrictedChannels) == 0 {
-		return
-	}
-
-	// ADMINISTRATOR Fast-path:
-	// If a role is granted ADMINISTRATOR, all holders unconditionally bypass channel-level overrides.
-	// We can subscribe all connected holders to every restricted channel directly, skipping per-channel SQL lookups.
-	if grantsAdmin {
-		h.mu.Lock()
-		defer h.mu.Unlock()
-
-		for _, cid := range restrictedChannels {
-			if h.channelClients[cid] == nil {
-				h.channelClients[cid] = make(map[*Client]bool)
+	for {
+		h.mu.RLock()
+		pending := h.revalidating[client]
+		if pending == nil {
+			allowed := h.guildClients[frame.guildID][client]
+			if frame.channelID != 0 {
+				allowed = h.channelClients[frame.channelID][client]
 			}
-			for _, c := range connectedHolders {
-				if !h.channelClients[cid][c] {
-					c.channelIDs = append(c.channelIDs, cid)
-					h.channelClients[cid][c] = true
-				}
-			}
+			h.mu.RUnlock()
+			return allowed
 		}
-		return
-	}
-
-	// Loop through restricted channels, running a batched permissions lookup for the custom holders group.
-	for _, cid := range restrictedChannels {
-		perms, err := ResolveChannelAccessBatch(ctx, h.DB, holderIDs, cid)
-		if err != nil {
-			continue
+		h.mu.RUnlock()
+		// Hold buffered scoped messages until the replacement snapshot is known.
+		select {
+		case <-pending:
+		case <-client.done:
+			return false
 		}
-
-		h.mu.Lock()
-		if h.channelClients[cid] == nil {
-			h.channelClients[cid] = make(map[*Client]bool)
-		}
-
-		for _, c := range connectedHolders {
-			p, ok := perms[c.userID]
-			hasAccess := false
-			if ok {
-				hasAccess = permissions.HasPermission(p, permissions.VIEW_CHANNEL)
-			}
-
-			isSubscribed := h.channelClients[cid][c]
-
-			if isSubscribed && !hasAccess {
-				// Access lost: unsubscribe user connection.
-				delete(h.channelClients[cid], c)
-				var newCIDs []int64
-				for _, id := range c.channelIDs {
-					if id != cid {
-						newCIDs = append(newCIDs, id)
-					}
-				}
-				c.channelIDs = newCIDs
-
-				lostMsg := map[string]any{
-					"op": "DISPATCH",
-					"t":  "CHANNEL_DELETE",
-					"d": map[string]any{
-						"id":       strconv.FormatInt(cid, 10),
-						"guild_id": strconv.FormatInt(guildID, 10),
-					},
-				}
-				b, _ := json.Marshal(lostMsg)
-				select {
-				case c.send <- b:
-				default:
-				}
-
-			} else if !isSubscribed && hasAccess {
-				// Access gained: subscribe user connection.
-				c.channelIDs = append(c.channelIDs, cid)
-				h.channelClients[cid][c] = true
-			}
-		}
-
-		if len(h.channelClients[cid]) == 0 {
-			delete(h.channelClients, cid)
-		}
-		h.mu.Unlock()
 	}
 }
 
-// HandleGuildMemberUpdate processes a role assignment or removal for a single user (GUILD_MEMBER_UPDATE).
-// It re-evaluates channel access for the user's active client connections across all restricted channels in the guild.
-func (h *Hub) HandleGuildMemberUpdate(ctx context.Context, guildID, userID int64) {
-	// Find user's active WebSocket client connections in this guild.
+func (h *Hub) subscriptions(client *Client) subscriptionSnapshot {
 	h.mu.RLock()
-	var userClients []*Client
-	for c := range h.guildClients[guildID] {
-		if c.userID == userID {
-			userClients = append(userClients, c)
+	defer h.mu.RUnlock()
+	return subscriptionSnapshot{channelIDs: slices.Clone(client.channelIDs), guildIDs: slices.Clone(client.guildIDs)}
+}
+
+// ReconcileGuild invalidates the authorization state of every connected member
+// when a guild-wide role or channel mutation is received.
+func (h *Hub) ReconcileGuild(ctx context.Context, guildID int64) {
+	h.reconcile(ctx, guildID, nil, true)
+}
+
+// ReconcileAll refreshes authorization after a Redis subscription reconnects.
+func (h *Hub) ReconcileAll(ctx context.Context) {
+	h.reconcile(ctx, 0, nil, true)
+}
+
+// RunPeriodicReconciliation recovers grants and revocations missed by Redis.
+// Unchanged routes need no new snapshot on a periodic check.
+func (h *Hub) RunPeriodicReconciliation(ctx context.Context, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			h.reconcile(ctx, 0, nil, false)
 		}
-	}
-	h.mu.RUnlock()
-
-	if len(userClients) == 0 {
-		return
-	}
-
-	// Fetch restricted channels in this guild.
-	chanRows, err := h.DB.QueryContext(ctx, `
-		SELECT DISTINCT channel_id FROM channel_role_permissions WHERE channel_id IN (
-			SELECT id FROM channels WHERE guild_id = $1 AND deleted_at IS NULL
-		)
-	`, guildID)
-	if err != nil {
-		slog.Error("gateway: failed to get restricted channels", "err", err, "guildID", guildID)
-		return
-	}
-	defer chanRows.Close()
-
-	var restrictedChannels []int64
-	for chanRows.Next() {
-		var cid int64
-		if err := chanRows.Scan(&cid); err == nil {
-			restrictedChannels = append(restrictedChannels, cid)
-		}
-	}
-
-	if len(restrictedChannels) == 0 {
-		return
-	}
-
-	// Evaluate channel access and adjust user's subscriptions.
-	for _, cid := range restrictedChannels {
-		p, err := ResolveChannelAccess(ctx, h.DB, userID, cid)
-		if err != nil {
-			continue
-		}
-
-		hasAccess := permissions.HasPermission(p, permissions.VIEW_CHANNEL)
-
-		h.mu.Lock()
-		if h.channelClients[cid] == nil {
-			h.channelClients[cid] = make(map[*Client]bool)
-		}
-
-		for _, c := range userClients {
-			isSubscribed := h.channelClients[cid][c]
-
-			if isSubscribed && !hasAccess {
-				// Access lost: unsubscribe user.
-				delete(h.channelClients[cid], c)
-				var newCIDs []int64
-				for _, id := range c.channelIDs {
-					if id != cid {
-						newCIDs = append(newCIDs, id)
-					}
-				}
-				c.channelIDs = newCIDs
-
-				lostMsg := map[string]any{
-					"op": "DISPATCH",
-					"t":  "CHANNEL_DELETE",
-					"d": map[string]any{
-						"id":       strconv.FormatInt(cid, 10),
-						"guild_id": strconv.FormatInt(guildID, 10),
-					},
-				}
-				b, _ := json.Marshal(lostMsg)
-				select {
-				case c.send <- b:
-				default:
-				}
-
-			} else if !isSubscribed && hasAccess {
-				// Access gained: subscribe user.
-				c.channelIDs = append(c.channelIDs, cid)
-				h.channelClients[cid][c] = true
-			}
-		}
-
-		if len(h.channelClients[cid]) == 0 {
-			delete(h.channelClients, cid)
-		}
-		h.mu.Unlock()
 	}
 }
 
-// HandleGuildMemberAdd processes a user joining a guild (GUILD_MEMBER_ADD).
-// It discovers the user's active connections, maps them to the new guild, and dynamically subscribes
-// them to all accessible channels in that guild.
-func (h *Hub) HandleGuildMemberAdd(ctx context.Context, guildID, userID int64) {
-	// Find user's active WebSocket client connections globally.
-	h.mu.RLock()
-	var userClients []*Client
-	for c := range h.clients {
-		if c.userID == userID {
-			userClients = append(userClients, c)
-		}
+// ReconcileUsers also finds connections that are not yet subscribed to a guild,
+// which is necessary when a user joins or creates a guild or a DM.
+func (h *Hub) ReconcileUsers(ctx context.Context, guildID int64, userIDs []int64) {
+	if len(userIDs) > 0 {
+		h.reconcile(ctx, guildID, userIDs, true)
 	}
-	h.mu.RUnlock()
+}
 
-	if len(userClients) == 0 {
-		return
+func (h *Hub) reconcile(ctx context.Context, guildID int64, userIDs []int64, notifyUnchanged bool) {
+	h.subscriptionMu.Lock()
+	defer h.subscriptionMu.Unlock()
+	h.reconcileLocked(ctx, guildID, userIDs, notifyUnchanged)
+}
+
+// The caller holds subscriptionMu exclusively.
+func (h *Hub) reconcileLocked(ctx context.Context, guildID int64, userIDs []int64, notifyUnchanged bool) {
+	requested := make(map[int64]bool, len(userIDs))
+	for _, userID := range userIDs {
+		requested[userID] = true
 	}
 
-	// Lock Hub to update guild association.
+	// Suspend affected routing before querying PostgreSQL. A disconnect during
+	// the query can remove a client without allowing reconciliation to revive it.
 	h.mu.Lock()
-	if h.guildClients[guildID] == nil {
-		h.guildClients[guildID] = make(map[*Client]bool)
-	}
-	for _, c := range userClients {
-		// Only add if not already present
-		hasGuild := false
-		for _, gid := range c.guildIDs {
-			if gid == guildID {
-				hasGuild = true
-				break
-			}
+	var affected []*Client
+	var ids []int64
+	seen := make(map[int64]bool)
+	for client := range h.clients {
+		selected := requested[client.userID]
+		if userIDs == nil {
+			selected = guildID == 0 || h.guildClients[guildID][client]
 		}
-		if !hasGuild {
-			c.guildIDs = append(c.guildIDs, guildID)
+		if !selected {
+			continue
 		}
-		h.guildClients[guildID][c] = true
+		affected = append(affected, client)
+		if !seen[client.userID] {
+			ids = append(ids, client.userID)
+			seen[client.userID] = true
+		}
+		h.revalidating[client] = make(chan struct{})
+		h.detachLocked(client)
 	}
 	h.mu.Unlock()
-
-	// Broadcast presence immediately to the newly joined guild if online
-	c := userClients[0]
-	msg := map[string]any{
-		"op": "DISPATCH",
-		"t":  "PRESENCE_UPDATE",
-		"d": map[string]any{
-			"user_id": strconv.FormatInt(c.userID, 10),
-			"status":  "online",
-		},
-	}
-	b, _ := json.Marshal(msg)
-	c.rdb.Publish(context.Background(), fmt.Sprintf("guild:%d", guildID), string(b))
-
-	// Fetch ALL channels in this guild.
-	chanRows, err := h.DB.QueryContext(ctx, `
-		SELECT id FROM channels WHERE guild_id = $1 AND deleted_at IS NULL
-	`, guildID)
-	if err != nil {
-		slog.Error("gateway: failed to get channels for member add", "err", err, "guildID", guildID)
+	if len(ids) == 0 {
 		return
 	}
-	defer chanRows.Close()
+	slices.Sort(ids)
 
-	var channels []int64
-	for chanRows.Next() {
-		var cid int64
-		if err := chanRows.Scan(&cid); err == nil {
-			channels = append(channels, cid)
-		}
-	}
-
-	// Evaluate channel access and adjust user's subscriptions.
-	for _, cid := range channels {
-		p, err := ResolveChannelAccess(ctx, h.DB, userID, cid)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	snapshots := make(map[int64]subscriptionSnapshot, len(ids))
+	var resolveErr error
+	// Bound the size of each database lookup while still batching users.
+	for start := 0; start < len(ids); start += 128 {
+		batch, err := resolveSubscriptions(ctx, h.DB, ids[start:min(start+128, len(ids))])
 		if err != nil {
-			continue
+			resolveErr = err
+			break
 		}
-
-		hasAccess := permissions.HasPermission(p, permissions.VIEW_CHANNEL)
-		if !hasAccess {
-			continue
-		}
-
-		h.mu.Lock()
-		if h.channelClients[cid] == nil {
-			h.channelClients[cid] = make(map[*Client]bool)
-		}
-
-		for _, c := range userClients {
-			isSubscribed := h.channelClients[cid][c]
-			if !isSubscribed {
-				c.channelIDs = append(c.channelIDs, cid)
-				h.channelClients[cid][c] = true
-			}
-		}
-		h.mu.Unlock()
-	}
-}
-
-// HandleGuildMemberRemove processes a user leaving a guild (GUILD_MEMBER_REMOVE).
-// It instantly unsubscribes their active connections from all channels in that guild.
-func (h *Hub) HandleGuildMemberRemove(ctx context.Context, guildID, userID int64) {
-	// Find user's active WebSocket client connections in this guild.
-	h.mu.RLock()
-	var userClients []*Client
-	for c := range h.guildClients[guildID] {
-		if c.userID == userID {
-			userClients = append(userClients, c)
-		}
-	}
-	h.mu.RUnlock()
-
-	if len(userClients) == 0 {
-		return
-	}
-
-	// Fetch all channels in this guild to remove subscriptions.
-	chanRows, err := h.DB.QueryContext(ctx, `
-		SELECT id FROM channels WHERE guild_id = $1
-	`, guildID)
-	if err != nil {
-		slog.Error("gateway: failed to get channels for member remove", "err", err, "guildID", guildID)
-		return
-	}
-	defer chanRows.Close()
-
-	var channels []int64
-	for chanRows.Next() {
-		var cid int64
-		if err := chanRows.Scan(&cid); err == nil {
-			channels = append(channels, cid)
+		for userID, snapshot := range batch {
+			snapshots[userID] = snapshot
 		}
 	}
 
 	h.mu.Lock()
 	defer h.mu.Unlock()
-
-	for _, c := range userClients {
-		// Send the user a targeted "GUILD_DELETE" dispatch notice, causing the client
-		// to remove the guild visually from their UI, since they will be removed from the
-		// broadcast pool before the original pubsub event is fanned out.
-		lostMsg := map[string]any{
-			"op": "DISPATCH",
-			"t":  "GUILD_DELETE",
-			"d": map[string]any{
-				"id": strconv.FormatInt(guildID, 10),
-			},
+	if resolveErr != nil {
+		slog.Error("gateway: subscription reconciliation failed", "guildID", guildID, "err", resolveErr)
+		// A reconnect must authenticate and resolve fresh permissions.
+		for _, client := range affected {
+			h.disconnectLocked(client)
 		}
-		b, _ := json.Marshal(lostMsg)
-		select {
-		case c.send <- b:
-		default:
-		}
-
-		// Remove guild association
-		var newGIDs []int64
-		for _, gid := range c.guildIDs {
-			if gid != guildID {
-				newGIDs = append(newGIDs, gid)
-			}
-		}
-		c.guildIDs = newGIDs
-		delete(h.guildClients[guildID], c)
-
-		// Remove channel subscriptions
-		var newCIDs []int64
-		for _, cid := range c.channelIDs {
-			belongsToGuild := false
-			for _, guildChanID := range channels {
-				if cid == guildChanID {
-					belongsToGuild = true
-					break
-				}
-			}
-
-			if belongsToGuild {
-				delete(h.channelClients[cid], c)
-			} else {
-				newCIDs = append(newCIDs, cid)
-			}
-		}
-		c.channelIDs = newCIDs
+		return
 	}
-
-	if len(h.guildClients[guildID]) == 0 {
-		delete(h.guildClients, guildID)
-	}
-
-	// Cleanup empty channel sets
-	for _, cid := range channels {
-		if len(h.channelClients[cid]) == 0 {
-			delete(h.channelClients, cid)
+	for _, client := range affected {
+		if !h.clients[client] {
+			continue
+		}
+		snapshot := snapshots[client.userID]
+		changed := !slices.Equal(client.channelIDs, snapshot.channelIDs) || !slices.Equal(client.guildIDs, snapshot.guildIDs)
+		h.attachLocked(client, snapshot)
+		if changed || notifyUnchanged {
+			h.sendSnapshotLocked(client, guildID)
 		}
 	}
 }
 
-// HandleUserDMCreate dynamically subscribes participants to a new DM channel.
-// This is critical for deferred DM creation, as the target user won't be subscribed
-// to this channel id since it was created after they connected to the gateway.
-func (h *Hub) HandleUserDMCreate(ctx context.Context, channelID, user1ID, user2ID int64) {
-	h.mu.Lock()
-	if h.channelClients[channelID] == nil {
-		h.channelClients[channelID] = make(map[*Client]bool)
+// A full list of string IDs lets the client immediately evict inaccessible
+// cached channels, including after reconnect or a missed earlier event.
+func (h *Hub) sendSnapshotLocked(client *Client, guildID int64) {
+	data := map[string]any{
+		"channels": stringIDs(client.channelIDs),
+		"guilds":   stringIDs(client.guildIDs),
 	}
+	if guildID != 0 {
+		data["guild_id"] = strconv.FormatInt(guildID, 10)
+	}
+	h.sendLocked(client, outboundFrame{payload: mustMarshal(map[string]any{
+		"op": "DISPATCH", "t": "SUBSCRIPTIONS_UPDATE", "d": data,
+	})})
+}
 
-	var targets []*Client
-	for c := range h.clients {
-		if c.userID == user1ID || c.userID == user2ID {
-			c.channelIDs = append(c.channelIDs, channelID)
-			h.channelClients[channelID][c] = true
-			targets = append(targets, c)
-		}
+func stringIDs(ids []int64) []string {
+	result := make([]string, 0, len(ids))
+	for _, id := range ids {
+		result = append(result, strconv.FormatInt(id, 10))
 	}
-	h.mu.Unlock()
-
-	if len(targets) == 0 {
-		return
-	}
-
-	msg := map[string]any{
-		"op": "DISPATCH",
-		"t":  "USER_DM_CREATE",
-		"d": map[string]any{
-			"channel_id": strconv.FormatInt(channelID, 10),
-		},
-	}
-	b, _ := json.Marshal(msg)
-
-	for _, c := range targets {
-		select {
-		case c.send <- b:
-		default:
-			close(c.send)
-		}
-	}
+	return result
 }

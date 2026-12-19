@@ -59,7 +59,7 @@ func (m *mockRepository) Update(ctx context.Context, role *Role) error {
 	return nil
 }
 
-func (m *mockRepository) Delete(ctx context.Context, id int64) error {
+func (m *mockRepository) Delete(ctx context.Context, guildID, id int64) error {
 	if m.deleteError != nil {
 		return m.deleteError
 	}

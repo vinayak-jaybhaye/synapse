@@ -14,7 +14,7 @@ The active entry point for the Gateway service is `cmd/server/main.go`. The star
 
 1. **Configuration Loading**: Loads environment variables via `internal/config/config.go`. The service will fail-fast (`log.Fatalf`) and exit if required variables are missing.
 2. **Store Initialization**: Connects to the Redis cluster and the PostgreSQL database.
-3. **Hub Initialization**: Instantiates the central connection `Hub` and launches its event loop in a background goroutine (`go hub.Run()`).
+3. **Hub Initialization**: Instantiates the central connection `Hub`, which synchronizes registration, reconciliation and routing through mutexes.
 4. **Subscriber Initialization**: Instantiates the Redis `Subscriber` and launches its event loop (`go sub.Run(ctx)`).
 5. **HTTP Server**: Registers the `/ws` endpoint for WebSocket upgrades and `/health` for readiness probes, then starts listening on the configured port.
 

@@ -8,16 +8,19 @@ import { GatewayEvent, GatewayOps } from "./events";
 import { messagesKeys } from "../../services/query/useMessages";
 
 import { channelsKeys } from "../../services/query/useChannels";
+import { channelPermissionsKeys } from "../../services/query/useChannelPermissions";
 import { membersKeys } from "../../services/query/useMembers";
 import { GUILDS_QUERY_KEY } from "../../services/query/useGuilds";
 import { bansKeys } from "../../services/query/useBans";
 import { notificationsKeys } from "../../services/query/useNotifications";
-import { Message } from "../../types";
+import { rolesKeys } from "../../services/query/useRoles";
+import { Channel, DMChannelResponse, Message, UserGuildDTO } from "../../types";
 import { useVoiceStore } from "../voice/voiceStore";
 import { useUIStore } from "../../store/ui-store";
 import { useTypingStore } from "../../store/typing-store";
 import { usePresenceStore, UserPresenceStatus } from "../../store/presence-store";
 import { useGuildStore } from "../../store/guild-store";
+import { useChannelStore } from "../../store/channel-store";
 import { VoiceStateEvent } from "../voice/types";
 
 type InfiniteMessagesData = { pages: Message[][] };
@@ -61,6 +64,82 @@ export function useGateway() {
       const payload = event.d as Record<string, unknown>;
 
       switch (event.t) {
+        case "SUBSCRIPTIONS_UPDATE": {
+          if (!Array.isArray(payload.channels) || !Array.isArray(payload.guilds)) break;
+          const channels = new Set(payload.channels as string[]);
+          const guilds = new Set(payload.guilds as string[]);
+          const activeGuildId = useGuildStore.getState().activeGuildId;
+          const activeChannelId = useChannelStore.getState().activeChannelId;
+          if (activeGuildId && !guilds.has(activeGuildId)) {
+            useGuildStore.getState().selectGuild(null);
+            useChannelStore.getState().selectChannel(null);
+          } else if (
+            activeChannelId &&
+            !activeChannelId.startsWith("pending-dm-") &&
+            !channels.has(activeChannelId)
+          ) {
+            useChannelStore.getState().selectChannel(null);
+          }
+
+          // Cancel in-flight requests with the old authorization snapshot.
+          void queryClient.cancelQueries({ queryKey: GUILDS_QUERY_KEY }, { revert: false });
+          void queryClient.cancelQueries({ queryKey: channelsKeys.all }, { revert: false });
+          void queryClient.cancelQueries({ queryKey: ["dms"] }, { revert: false });
+          queryClient.setQueryData<UserGuildDTO[]>(GUILDS_QUERY_KEY, (old) =>
+            old?.filter((guild) => guilds.has(guild.id)),
+          );
+          queryClient.setQueriesData<Channel[]>({ queryKey: channelsKeys.all }, (old) =>
+            old?.filter((channel) => channels.has(channel.id)),
+          );
+          queryClient.setQueryData<DMChannelResponse[]>(["dms"], (old) =>
+            old?.filter((dm) => channels.has(dm.channel_id)),
+          );
+          queryClient.removeQueries({
+            queryKey: messagesKeys.all,
+            predicate: (query) => !channels.has(String(query.queryKey[1])),
+          });
+          queryClient.removeQueries({
+            queryKey: channelPermissionsKeys.all,
+            predicate: (query) => !channels.has(String(query.queryKey[1])),
+          });
+          // Overrides can change without changing the visible channel IDs.
+          // Reset cached masks before refetching so editors cannot reuse them.
+          void queryClient.resetQueries({ queryKey: channelPermissionsKeys.all });
+          for (const key of [channelsKeys.all, membersKeys.all, rolesKeys.all]) {
+            queryClient.removeQueries({
+              queryKey: key,
+              predicate: (query) => !guilds.has(String(query.queryKey[1])),
+            });
+          }
+
+          const voice = useVoiceStore.getState();
+          if (voice.activeChannelId && !channels.has(voice.activeChannelId)) {
+            void voice.room?.disconnect();
+            voice.clearActive();
+          }
+
+          const guildId = payload.guild_id as string | undefined;
+          queryClient.invalidateQueries({ queryKey: GUILDS_QUERY_KEY });
+          queryClient.invalidateQueries({ queryKey: ["dms"] });
+          // The snapshot covers all guilds, including access changes from earlier events.
+          queryClient.invalidateQueries({ queryKey: channelsKeys.all });
+          queryClient.invalidateQueries({
+            queryKey: guildId ? membersKeys.list(guildId) : membersKeys.all,
+          });
+          queryClient.invalidateQueries({
+            queryKey: guildId ? rolesKeys.list(guildId) : rolesKeys.all,
+          });
+          break;
+        }
+
+        case "GUILD_ROLE_CREATE":
+        case "GUILD_ROLE_UPDATE":
+        case "GUILD_ROLE_DELETE": {
+          const guildId = payload.guild_id as string | undefined;
+          if (guildId) queryClient.invalidateQueries({ queryKey: rolesKeys.list(guildId) });
+          break;
+        }
+
         case "MESSAGE_CREATE": {
           const msg = payload as unknown as Message;
           queryClient.setQueryData(

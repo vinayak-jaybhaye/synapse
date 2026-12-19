@@ -12,7 +12,7 @@ The Gateway is stateless with regards to persistence, but highly stateful regard
 
 2. **`channelClients map[int64]map[*Client]bool`**
    - **Purpose**: Maps a specific `channel_id` to a set of `Client` pointers.
-   - **Usage**: Used to instantly fan-out chat messages (`MESSAGE_CREATE`) to all users currently subscribed to and authorized to view that channel.
+   - **Usage**: Identifies candidate recipients of channel events (`MESSAGE_CREATE`). PostgreSQL verifies their access before fan-out.
 
 3. **`guildClients map[int64]map[*Client]bool`**
    - **Purpose**: Maps a specific `guild_id` (server ID) to a set of `Client` pointers.
@@ -20,61 +20,28 @@ The Gateway is stateless with regards to persistence, but highly stateful regard
 
 *Note: In Go, a `map[*Client]bool` is the idiomatic way to implement a unique "Set", providing O(1) additions, removals, and lookups without expensive array shifting.*
 
-## The Event Loop (`Run`)
+## Connection and broadcast lifecycle
 
-The `Hub` runs a single, continuous `select` loop inside a dedicated goroutine. This loop synchronizes access to the shared maps via an `RWMutex`, preventing race conditions during concurrent modifications.
+The Hub uses a shared mutex to protect client and subscription maps. Registration resolves the client's current authorization snapshot and installs its routes synchronously. Unregistration detaches the routes and closes the connection through an idempotent close signal.
+
+Channel and guild broadcasts check current PostgreSQL permissions for candidate users in a single query before enqueuing outbound frames. A denied user triggers immediate subscription reconciliation. A failed authorization query disconnects the affected connections. A full client queue also disconnects that client. The writer checks the current routing state again before sending a queued frame.
 
 ```mermaid
-graph TD
-    Client1(Client 1)
-    Client2(Client 2)
-    Redis[Redis Pub/Sub]
-    
-    subgraph Gateway Process
-        Hub((Hub Goroutine))
-        
-        Read1[readPump]
-        Write1[writePump]
-        Read2[readPump]
-        Write2[writePump]
-        
-        RedisListener[Redis Subscriber Goroutine]
-    end
-    
-    Client1 -->|WebSocket Msg| Read1
-    Read1 -->|IDENTIFY → Hub.Register| Hub
-    Hub -->|Broadcast Payload| Write1
-    Write1 -->|WebSocket Msg| Client1
-    
-    Client2 -->|WebSocket Msg| Read2
-    Read2 -->|TYPING_START → Redis Pub| Write2
-    Hub -->|Broadcast Payload| Write2
-    Write2 -->|WebSocket Msg| Client2
-    
-    Redis -- Event --> RedisListener
-    RedisListener -->|BroadcastChannel / BroadcastGuild| Hub
+flowchart TD
+    Redis[Redis subscriber] --> Hub[Hub routing maps]
+    Hub --> Database[Verify candidate access in PostgreSQL]
+    Database --> Queue[Per-client outbound queue]
+    Queue --> Check[Check current subscription]
+    Check --> Socket[WebSocket writer]
+    Mutation[Permission event or periodic check] --> Refresh[Reconcile subscriptions]
+    Refresh --> Hub
+    Refresh --> Snapshot[SUBSCRIPTIONS_UPDATE]
 ```
 
-### 1. `Register` Channel
-When a client successfully authenticates, it is pushed to the `Register` channel. The Hub:
-- Adds the client to the master `clients` map.
-- Iterates over the client's `guildIDs` and adds them to `guildClients`.
-- Iterates over the client's `channelIDs` and adds them to `channelClients`.
+## Subscription reconciliation
 
-### 2. `Unregister` Channel
-When a connection is lost, it is pushed to the `Unregister` channel. The Hub:
-- Removes the client from all three maps.
-- Closes the client's `send` channel to prevent goroutine leaks.
-- Checks if the nested maps (e.g., `channelClients[channelID]`) are now empty. If so, it deletes the key entirely to prevent memory bloating over time.
+A permission event suspends routing for the affected connections while PostgreSQL resolves fresh snapshots for batches of users. Registration and reconciliation are coordinated using a separate subscription lock. A client disconnected during a query cannot be re-registered by that query.
 
-### 3. `BroadcastChannel` & `BroadcastGuild`
-When a message arrives from Redis, it is pushed to these internal Hub channels. The Hub:
-- Acquires a read lock (`h.mu.RLock()`).
-- Looks up the target ID (Channel or Guild).
-- Iterates over the set of subscribed clients and collects them into a temporary slice.
-- Releases the lock.
-- Pushes the JSON payload byte array into each client's `send` buffer via a non-blocking `select`.
-- If a client's `send` buffer is full (meaning the client's network is too slow to keep up), the Hub drops the client by pushing them to the `Unregister` channel, preventing the entire Gateway from stalling.
+A successful reconciliation installs the replacement snapshot and sends `SUBSCRIPTIONS_UPDATE` with the client's authorized channel and guild IDs. Every gateway also reconciles all active subscriptions every 30 seconds, notifying clients whose subscription lists changed. On database failure, affected connections are closed so their next connection authenticates against fresh state. Queued scoped messages wait for revalidation and are dropped when their destination is no longer authorized.
 
-## Direct User Broadcasts
-The `BroadcastToUser(userID int64, message []byte)` method bypasses the specialized maps. Instead, it acquires a read lock on the master `clients` map, iterates through every connected client, and pushes the payload to any `Client` whose `userID` matches the target. This is highly effective because a single user rarely maintains more than 1 or 2 active connections per Gateway instance, making a dedicated user map unnecessary overhead.
+Direct user events use the master client map. Guild events and channel events use the corresponding subscription maps.

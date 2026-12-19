@@ -200,7 +200,7 @@ func (s *service) DeleteRole(ctx context.Context, guildID, roleID, userID int64)
 		return errors.NewBadRequest("cannot delete default @everyone role")
 	}
 
-	if err := s.repo.Delete(ctx, roleID); err != nil {
+	if err := s.repo.Delete(ctx, guildID, roleID); err != nil {
 		return err
 	}
 

@@ -23,23 +23,10 @@ The Gateway computes the "effective permissions" for a user in a specific channe
 
 When a client identifies, the Gateway fetches active guild memberships, role permissions, channel overrides and participant DMs in a single PostgreSQL query. The shared `ApplyRoleOverrides` function evaluates the aggregated bitmasks before the connection is registered.
 
-## Batch Resolution (`ResolveChannelAccessBatch`)
+## Live subscription reconciliation
 
-When a role is updated globally (`GUILD_ROLE_UPDATE`), the Gateway must determine if any connected users lost access to any restricted channels. 
+The same snapshot query supports initialization and batches of up to 128 affected users during live reconciliation. It considers every active channel in each guild, including those without explicit overrides, and verifies direct-conversation participants.
 
-Doing a full SQL evaluation for every connected user independently would overwhelm PostgreSQL. Instead, `ResolveChannelAccessBatch` groups users using the PostgreSQL `ANY(...)` array operator.
+The hub suspends routing while a new snapshot is being resolved. It installs the new subscriptions atomically and sends the client `SUBSCRIPTIONS_UPDATE`. Database failures close affected connections so they must authenticate and resolve their subscriptions again. A periodic refresh every 30 seconds repairs subscriptions if an invalidation event is missed.
 
-The implementation performs the following SQL queries (issued as separate decoupled operations):
-1. **Channel Resolution** — Identifies the channel's active guild or verifies DM participants.
-2. **Owner Resolution** — Grants the owner their full permissions.
-3. **Membership Verification** — Confirms the remaining users are guild members.
-4. **Default Role Fetch** — Retrieves the base permissions and ID for the `@everyone` role.
-5. **Custom Roles Fetch** — Fetches roles within the same guild for the batch of users using `ANY($2)`.
-6. **Channel Overrides** — Loads overrides for non-administrator members as a lookup indexed by role ID.
-
-The shared engine calculates effective permissions for the entire batch. `ResolveChannelAccess` delegates to the same batch resolver for a single user. Query and scan errors propagate to the caller.
-
-## Interception Logic
-
-This engine is hooked directly into the `Hub`. When the Redis Subscriber intercepts a `CHANNEL_PERMISSIONS_UPDATE` event, it calls the `Hub.HandleChannelPermissionsUpdate` method.
-The Hub uses the Permission Engine to evaluate every connected client in that channel. If a client's effective permissions no longer contain `VIEW_CHANNEL`, the Hub silently evicts them from the `h.channelClients` map and pushes a synthetic `CHANNEL_DELETE` event to their socket to remove the channel from their UI.
+`ResolveChannelAccessBatch` and `ResolveChannelAccess` use the same permission query with a single-channel filter. Every scoped channel broadcast checks the candidate recipients against PostgreSQL, including when a permission invalidation is delayed. Guild broadcasts use a membership query. The writer rechecks the local routing state for queued frames. A revocation committed before a message is published is therefore enforced even if its invalidation is still pending. The fresh fan-out check adds database work proportional to active recipient users, and a frame already authorized and being written may arrive after a concurrent revocation.

@@ -3,11 +3,13 @@ package guilds
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
 
 	"github.com/lib/pq"
+	"github.com/synapse/api/internal/events"
 	"github.com/synapse/api/internal/snowflake"
 	"github.com/synapse/permissions"
 )
@@ -79,6 +81,22 @@ func (r *pgRepository) CreateGuildTx(ctx context.Context, g *Guild) error {
 	_, err = tx.ExecContext(ctx, insertMemberRole, g.ID, g.OwnerID, roleID)
 	if err != nil {
 		return fmt.Errorf("failed to bind owner to default role: %w", err)
+	}
+
+	// The creator must also acquire live subscriptions to their newly created guild.
+	payload, err := json.Marshal(map[string]string{
+		"guild_id": strconv.FormatInt(g.ID, 10),
+		"user_id":  strconv.FormatInt(g.OwnerID, 10),
+	})
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO outbox_events (id, aggregate_type, aggregate_id, event_type, payload, status, partition_key)
+		VALUES ($1, 'guild', $2, $3, $4, 0, $5)
+	`, snowflake.GenerateID(), g.ID, events.GuildMemberAdd, payload, int16(g.ID%16))
+	if err != nil {
+		return fmt.Errorf("failed to publish guild membership event: %w", err)
 	}
 
 	if err := tx.Commit(); err != nil {

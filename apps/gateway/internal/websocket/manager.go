@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -55,9 +56,11 @@ type OutboundMessage struct {
 // Client represents a single active WebSocket client connection.
 // It maintains connection state, subscription lists, and write channels.
 type Client struct {
-	hub             *Hub                // Reference to the central connection Hub.
-	conn            *websocket.Conn     // Underlying WebSocket connection.
-	send            chan []byte         // Channel buffer for outbound WebSocket frames.
+	hub             *Hub               // Reference to the central connection Hub.
+	conn            *websocket.Conn    // Underlying WebSocket connection.
+	send            chan outboundFrame // Buffered outbound frames with authorization scope.
+	done            chan struct{}
+	closeOnce       sync.Once
 	userID          int64               // Authenticated user ID (0 if unauthorized).
 	connID          string              // Unique random UUID for this specific connection.
 	channelIDs      []int64             // List of channel IDs the user is currently subscribed to.
@@ -99,7 +102,8 @@ func ServeWS(hub *Hub, db *sql.DB, rdb *redis.Client, cookieName string, w http.
 	client := &Client{
 		hub:             hub,
 		conn:            conn,
-		send:            make(chan []byte, 256),
+		send:            make(chan outboundFrame, 256),
+		done:            make(chan struct{}),
 		db:              db,
 		rdb:             rdb,
 		cookieToken:     cookieToken,
@@ -109,23 +113,57 @@ func ServeWS(hub *Hub, db *sql.DB, rdb *redis.Client, cookieName string, w http.
 	}
 
 	// Send HELLO immediately per the protocol
-	client.send <- mustMarshal(map[string]any{
+	client.sendControl(mustMarshal(map[string]any{
 		"op": "HELLO",
 		"d": map[string]any{
 			"heartbeat_interval": 45000,
 		},
-	})
+	}))
 
 	go client.writePump()
 	go client.readPump()
+}
+
+// close stops the writer and closes the network connection exactly once. The
+// send queue stays open so concurrent producers cannot panic on a closed channel.
+func (c *Client) close() {
+	c.closeOnce.Do(func() {
+		if c.done != nil {
+			close(c.done)
+		}
+		if c.conn != nil {
+			c.conn.Close()
+		}
+	})
+}
+
+func (c *Client) enqueue(frame outboundFrame) bool {
+	select {
+	case <-c.done:
+		return false
+	default:
+	}
+	select {
+	case c.send <- frame:
+		return true
+	case <-c.done:
+		return false
+	default:
+		return false
+	}
+}
+
+func (c *Client) sendControl(payload []byte) {
+	if !c.enqueue(outboundFrame{payload: payload}) {
+		c.close()
+	}
 }
 
 // readPump reads from the WebSocket and handles incoming messages.
 func (c *Client) readPump() {
 	// Executes after readPump terminates, cleanup happens regardless of how the pump exits.
 	defer func() {
-		c.hub.Unregister <- c
-		c.conn.Close()
+		c.hub.unregister(c)
 
 		if c.userID != 0 {
 			// If client was authenticated, remove user presence.
@@ -166,18 +204,19 @@ func (c *Client) writePump() {
 	ticker := time.NewTicker(pingPeriod)
 	defer func() {
 		ticker.Stop()
-		c.conn.Close()
+		c.close()
 	}()
 
 	for {
 		select {
-		case msg, ok := <-c.send:
-			c.conn.SetWriteDeadline(time.Now().Add(writeWait))
-			if !ok {
-				c.conn.WriteMessage(websocket.CloseMessage, []byte{})
-				return
+		case <-c.done:
+			return
+		case frame := <-c.send:
+			if !c.hub.canDeliver(c, frame) {
+				continue
 			}
-			if err := c.conn.WriteMessage(websocket.TextMessage, msg); err != nil {
+			c.conn.SetWriteDeadline(time.Now().Add(writeWait))
+			if err := c.conn.WriteMessage(websocket.TextMessage, frame.payload); err != nil {
 				return
 			}
 
@@ -202,7 +241,7 @@ func (c *Client) handleMessage(raw []byte) {
 
 	switch msg.Op {
 	case "HEARTBEAT":
-		c.send <- mustMarshal(map[string]any{"op": "HEARTBEAT_ACK"})
+		c.sendControl(mustMarshal(map[string]any{"op": "HEARTBEAT_ACK"}))
 		c.conn.SetReadDeadline(time.Now().Add(pongWait))
 		if c.userID != 0 {
 			isOnline, _ := presence.MarkOnline(context.Background(), c.rdb, c.userID, c.connID)
@@ -242,41 +281,29 @@ func (c *Client) handleIdentify(data json.RawMessage) {
 
 	userID, err := gtwauth.ValidateSession(context.Background(), c.db, token)
 	if err != nil {
-		c.send <- mustMarshal(map[string]any{"op": "INVALID_SESSION"})
-		c.conn.Close()
+		c.sendControl(mustMarshal(map[string]any{"op": "INVALID_SESSION"}))
+		c.close()
 		return
 	}
 
-	// Resolve authorized channels before registering with the hub.
-	channelIDs, guildIDs, err := ResolveInitialSubscriptions(context.Background(), c.db, userID)
-	if err != nil {
+	// Resolve and register atomically with permission event reconciliation.
+	if err := c.hub.register(context.Background(), c, userID); err != nil {
 		slog.Error("gateway: failed to resolve initial subscriptions", "userID", userID, "err", err)
-		c.conn.Close()
+		c.close()
 		return
 	}
 
-	c.userID = userID
-	c.channelIDs = channelIDs
-	c.guildIDs = guildIDs
-	c.hub.Register <- c
+	// Update presence after registration; a closed connection must not mark itself online.
+	select {
+	case <-c.done:
+		return
+	default:
+	}
+	isOnline, _ := presence.MarkOnline(context.Background(), c.rdb, c.userID, c.connID)
+	if isOnline {
+		c.fanoutPresence("online")
+	}
 
-	go func() {
-		time.Sleep(250 * time.Millisecond)
-		isOnline, _ := presence.MarkOnline(context.Background(), c.rdb, c.userID, c.connID)
-		if isOnline {
-			c.fanoutPresence("online")
-		}
-	}()
-
-	c.send <- mustMarshal(map[string]any{
-		"op": "DISPATCH",
-		"t":  "READY",
-		"d": map[string]any{
-			"user_id":  userID,
-			"channels": channelIDs,
-			"guilds":   guildIDs,
-		},
-	})
 }
 
 func (c *Client) handleTypingStart(data json.RawMessage) {
@@ -321,10 +348,11 @@ func (c *Client) fanoutPresence(status string) {
 		},
 	}
 	b, _ := json.Marshal(msg)
-	for _, gid := range c.guildIDs {
+	snapshot := c.hub.subscriptions(c)
+	for _, gid := range snapshot.guildIDs {
 		c.rdb.Publish(context.Background(), fmt.Sprintf("guild:%d", gid), string(b))
 	}
-	for _, cid := range c.channelIDs {
+	for _, cid := range snapshot.channelIDs {
 		c.rdb.Publish(context.Background(), fmt.Sprintf("channel:%d", cid), string(b))
 	}
 }
@@ -341,19 +369,11 @@ func (c *Client) handleRequestGuildPresence(data json.RawMessage) {
 	var payload struct {
 		GuildID int64 `json:"guild_id,string"`
 	}
-	if err := json.Unmarshal(data, &payload); err != nil {
+	if err := json.Unmarshal(data, &payload); err != nil || payload.GuildID <= 0 {
 		return
 	}
 
-	// Verify the requesting connection is actually subscribed to this guild
-	isSubscribed := false
-	for _, gid := range c.guildIDs {
-		if gid == payload.GuildID {
-			isSubscribed = true
-			break
-		}
-	}
-	if !isSubscribed {
+	if !c.hub.canDeliver(c, outboundFrame{guildID: payload.GuildID}) {
 		return
 	}
 
@@ -366,9 +386,16 @@ func (c *Client) handleRequestGuildPresence(data json.RawMessage) {
 	}
 	c.lastPresenceReq[payload.GuildID] = now
 
-	// Query Postgres for all member IDs in the guild
-	query := `SELECT user_id FROM guild_members WHERE guild_id = $1`
-	rows, err := c.db.QueryContext(context.Background(), query, payload.GuildID)
+	// Check authorization in the same statement that reads the member list,
+	// even when the gateway has not yet received a membership invalidation.
+	query := `SELECT gm.user_id FROM guild_members gm
+		JOIN guilds g ON g.id = gm.guild_id
+		WHERE g.id = $1 AND g.deleted_at IS NULL AND (g.owner_id = $2 OR EXISTS (
+			SELECT 1 FROM guild_members requester WHERE requester.guild_id = g.id AND requester.user_id = $2
+		))`
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	rows, err := c.db.QueryContext(ctx, query, payload.GuildID, c.userID)
 	if err != nil {
 		return
 	}
@@ -417,12 +444,15 @@ func (c *Client) handleRequestGuildPresence(data json.RawMessage) {
 		}
 	}
 
-	c.send <- mustMarshal(map[string]any{
+	frame := outboundFrame{guildID: payload.GuildID, payload: mustMarshal(map[string]any{
 		"op": "DISPATCH",
 		"t":  "GUILD_PRESENCE_BULK",
 		"d": map[string]any{
 			"guild_id":  strconv.FormatInt(payload.GuildID, 10),
 			"presences": presences,
 		},
-	})
+	})}
+	if !c.enqueue(frame) {
+		c.close()
+	}
 }

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"time"
 
 	_ "github.com/joho/godotenv/autoload"
 	_ "github.com/lib/pq"
@@ -45,7 +46,7 @@ func main() {
 
 	// Hub — manages connections + guild-level broadcast
 	hub := websocket.NewHub(db)
-	go hub.Run()
+	go hub.RunPeriodicReconciliation(ctx, 30*time.Second)
 
 	// Redis pub/sub subscriber — bridges API events to WS clients
 	sub := pubsub.New(rdb, hub)

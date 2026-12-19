@@ -25,13 +25,13 @@ stateDiagram-v2
     Ready --> Disconnected: pongWait (60s) Deadline Exceeded
     Ready --> Disconnected: Client Closes Connection
     
-    Disconnected --> [*]: Hub.Unregister & Presence Offline
+    Disconnected --> [*]: Hub unregister & Presence Offline
 ```
 
 1. **Validation**: The payload token (or cached cookie token) is validated against the PostgreSQL `sessions` table via `auth.ValidateSession`. This checks for token validity, expiration, and revoked devices.
 2. **Initial State Fetch**: Once authenticated, the Gateway calls `ResolveInitialSubscriptions` to load guild membership and effective channel permissions in one PostgreSQL query. It includes visible guild channels and active direct conversations belonging to the user. If authorization fails, it closes the connection before registering with the Hub.
-3. **Hub Registration**: The client's connection UUID (`connID`), User ID, `channelIDs`, and `guildIDs` are attached to a `Client` struct, which is then sent to the `Hub` via the `Register` channel.
-4. **Ready Frame**: The client receives a `READY` dispatch containing their `user_id` and authorized channel/guild arrays.
+3. **Hub Registration**: The Hub installs the authorized channel and guild snapshot synchronously while coordinating with live reconciliation.
+4. **Ready Frame**: The client receives a `READY` dispatch followed by `SUBSCRIPTIONS_UPDATE`, which uses string IDs for its complete authorized channel and guild arrays.
 5. **Presence Trigger**: The user's online status is registered in Redis (`presence.MarkOnline`), and a `PRESENCE_UPDATE` is fanned out to all their guilds and channels.
 
 ## Heartbeats & Timers
@@ -51,6 +51,6 @@ The `readPump` parses incoming payloads and routes them via `handleMessage(raw [
 
 ## Disconnection Flow
 When a connection is lost (or closed unexpectedly), the `defer` block in `readPump()` cleans up the state:
-1. **Unregister**: The client is sent to the `Hub.Unregister` channel, removing it from all in-memory routing maps.
+1. **Unregister**: The Hub removes the client from all in-memory routing maps and signals the writer to stop.
 2. **Socket Close**: The underlying TCP socket is closed.
 3. **Presence Cleanup**: `presence.MarkOffline` is called. If this was the user's last active device, a 20-second grace timer is started. If the user does not reconnect within 20 seconds, a `PRESENCE_UPDATE` ("offline") event is fanned out.

@@ -35,6 +35,7 @@ export type DurableEventType = (typeof DurableEvents)[keyof typeof DurableEvents
 
 // Ephemeral Events (direct publish to Redis Streams, no DB write)
 export const EphemeralEvents = {
+  SUBSCRIPTIONS_UPDATE: "SUBSCRIPTIONS_UPDATE",
   TYPING_START: "TYPING_START",
   PRESENCE_UPDATE: "PRESENCE_UPDATE",
   GUILD_PRESENCE_BULK: "GUILD_PRESENCE_BULK",
