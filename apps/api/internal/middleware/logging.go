@@ -2,35 +2,37 @@ package middleware
 
 import (
 	"log/slog"
+	"net/http"
 	"time"
 
 	"github.com/gin-gonic/gin"
 )
 
-// LoggingMiddleware logs incoming requests with status, latency, method, and URI.
+// LoggingMiddleware records the matched route template. Raw paths and queries
+// can contain credentials, invite codes, search terms and other private data.
 func LoggingMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		start := time.Now()
-		path := c.Request.URL.Path
-		raw := c.Request.URL.RawQuery
-
 		c.Next()
 
-		latency := time.Since(start)
-		status := c.Writer.Status()
+		route := c.FullPath()
+		if route == "" {
+			route = "unmatched"
+		}
 		method := c.Request.Method
-		clientIP := c.ClientIP()
-
-		if raw != "" {
-			path = path + "?" + raw
+		switch method {
+		case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut,
+			http.MethodPatch, http.MethodDelete, http.MethodOptions, http.MethodConnect, http.MethodTrace:
+		default:
+			method = "OTHER"
 		}
 
 		slog.Info("Request handled",
-			"status", status,
+			"status", c.Writer.Status(),
 			"method", method,
-			"path", path,
-			"ip", clientIP,
-			"latency", latency,
+			"path", route,
+			"ip", c.ClientIP(),
+			"latency", time.Since(start),
 		)
 	}
 }

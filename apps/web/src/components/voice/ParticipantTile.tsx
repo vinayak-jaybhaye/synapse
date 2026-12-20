@@ -1,6 +1,7 @@
 /* eslint-disable @next/next/no-img-element */
 "use client";
 
+import { logError } from "@/lib/logging";
 import React, { useEffect, useState, useRef, useCallback } from "react";
 import {
   Mic,
@@ -113,7 +114,7 @@ export default function ParticipantTile({
         try {
           track.detach(elementRef.current);
         } catch (err) {
-          console.warn("[Voice] Failed to detach track:", err);
+          logError("[Voice] Failed to detach track:", err, "warn");
         }
       }
 
@@ -123,7 +124,7 @@ export default function ParticipantTile({
         try {
           track.attach(element);
         } catch (err) {
-          console.warn("[Voice] Failed to attach track:", err);
+          logError("[Voice] Failed to attach track:", err, "warn");
         }
       }
     },
@@ -206,21 +207,23 @@ export default function ParticipantTile({
 
   const handleModMute = async (e: React.MouseEvent) => {
     e.stopPropagation();
-    await modServerMute(channelId, participant.user_id, !participant.server_mute).catch(
-      console.error,
+    await modServerMute(channelId, participant.user_id, !participant.server_mute).catch((err) =>
+      logError("Failed to mute participant", err),
     );
   };
 
   const handleModDeafen = async (e: React.MouseEvent) => {
     e.stopPropagation();
-    await modServerDeafen(channelId, participant.user_id, !participant.server_deaf).catch(
-      console.error,
+    await modServerDeafen(channelId, participant.user_id, !participant.server_deaf).catch((err) =>
+      logError("Failed to deafen participant", err),
     );
   };
 
   const handleModDisconnect = async (e: React.MouseEvent) => {
     e.stopPropagation();
-    await modDisconnect(channelId, participant.user_id).catch(console.error);
+    await modDisconnect(channelId, participant.user_id).catch((err) =>
+      logError("Failed to disconnect participant", err),
+    );
   };
 
   // Render connection quality indicator icon

@@ -1,8 +1,10 @@
 "use client";
 
+import { logError } from "@/lib/logging";
 import { useCallback, useEffect, useRef } from "react";
 import {
   Room,
+  setLogLevel,
   RoomEvent,
   ConnectionState,
   DisconnectReason,
@@ -25,6 +27,10 @@ import { useVoiceStore, VoiceParticipant } from "./voiceStore";
 import { useUIStore } from "../../store/ui-store";
 import { joinVoiceChannel, leaveVoiceChannel } from "../../services/api/voice";
 import { getAccountSignal } from "../../lib/api";
+
+// The SDK can log signaling URLs and connection payloads. Application
+// diagnostics above the SDK use the safe metadata logger.
+if (typeof window !== "undefined") setLogLevel("silent");
 
 // ─── Room Options ──────────────────────────────────────────────────────────────
 const roomOptions: RoomOptions = {
@@ -379,7 +385,7 @@ export function useVoice() {
       const isMuted = room.localParticipant.isMicrophoneEnabled === false;
       await room.localParticipant.setMicrophoneEnabled(isMuted);
     } catch (err) {
-      console.error("[Voice] Failed to toggle microphone:", err);
+      logError("[Voice] Failed to toggle microphone:", err);
       useUIStore.getState().showToast("Failed to access microphone.", "error");
     } finally {
       syncParticipantState(room.localParticipant, room);
@@ -410,7 +416,7 @@ export function useVoice() {
       // Update metadata on LiveKit so other participants & backend webhooks are notified
       await room.localParticipant.setMetadata(JSON.stringify({ self_deaf: nextDeaf }));
     } catch (err) {
-      console.error("[Voice] Failed to update deafen metadata:", err);
+      logError("[Voice] Failed to update deafen metadata:", err);
     } finally {
       syncParticipantState(room.localParticipant, room);
     }
@@ -438,7 +444,7 @@ export function useVoice() {
       const isEnabled = room.localParticipant.isCameraEnabled;
       await room.localParticipant.setCameraEnabled(!isEnabled);
     } catch (err) {
-      console.error("[Voice] Failed to toggle camera:", err);
+      logError("[Voice] Failed to toggle camera:", err);
       useUIStore.getState().showToast("Failed to access camera.", "error");
     } finally {
       syncParticipantState(room.localParticipant, room);
@@ -467,7 +473,7 @@ export function useVoice() {
       const isSharing = room.localParticipant.isScreenShareEnabled;
       await room.localParticipant.setScreenShareEnabled(!isSharing, { audio: true });
     } catch (err) {
-      console.error("[Voice] Failed to toggle screen share:", err);
+      logError("[Voice] Failed to toggle screen share:", err);
       useUIStore.getState().showToast("Failed to toggle screen share.", "error");
     } finally {
       syncParticipantState(room.localParticipant, room);
@@ -484,11 +490,11 @@ export function useVoice() {
 
     if (selfMuted && isMicEnabled) {
       room.localParticipant.setMicrophoneEnabled(false).catch((err) => {
-        console.error("[Voice] Failed to auto-disable microphone:", err);
+        logError("[Voice] Failed to auto-disable microphone:", err);
       });
     } else if (!selfMuted && !isMicEnabled) {
       room.localParticipant.setMicrophoneEnabled(true).catch((err) => {
-        console.error("[Voice] Failed to auto-enable microphone:", err);
+        logError("[Voice] Failed to auto-enable microphone:", err);
       });
     }
   }, [store.room, store.selfState]);

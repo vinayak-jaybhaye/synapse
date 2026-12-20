@@ -42,7 +42,7 @@ export const useMessageRegistry = create<MessageRegistryState>((set, get) => ({
   scrollToMessage: (id) => {
     const element = get().getElement(id);
     if (!element) {
-      console.warn(`Message with ID ${id} not found in registry.`);
+      console.warn("Message not found in registry.");
       return;
     }
 

@@ -1,3 +1,4 @@
+import { logError } from "@/lib/logging";
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
 
@@ -81,7 +82,7 @@ export async function copyToClipboard(text: string): Promise<boolean> {
     document.body.removeChild(textArea);
     return successful;
   } catch (err) {
-    console.error("Fallback copy failed", err);
+    logError("Fallback copy failed", err);
     return false;
   }
 }

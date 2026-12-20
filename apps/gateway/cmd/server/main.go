@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"database/sql"
-	"log"
 	"log/slog"
 	"net/http"
 	"os"
@@ -15,11 +14,12 @@ import (
 	"github.com/synapse/gateway/internal/config"
 	"github.com/synapse/gateway/internal/pubsub"
 	"github.com/synapse/gateway/internal/websocket"
+	"github.com/synapse/safelog"
 )
 
 func main() {
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	slog.SetDefault(logger)
+	safelog.Install(os.Stdout)
+	redis.SetLogger(safelog.RedisLogger{})
 
 	cfg := config.Load()
 
@@ -29,18 +29,21 @@ func main() {
 	})
 	ctx := context.Background()
 	if err := rdb.Ping(ctx).Err(); err != nil {
-		log.Fatalf("gateway: failed to connect to Redis: %v", err)
+		slog.Error("gateway: failed to connect to Redis", "err", err)
+		os.Exit(1)
 	}
 	slog.Info("gateway: connected to Redis", "addr", cfg.RedisAddress())
 
 	// Postgres client
 	db, err := sql.Open("postgres", cfg.PostgresDSN())
 	if err != nil {
-		log.Fatalf("gateway: failed to open postgres connection: %v", err)
+		slog.Error("gateway: failed to open postgres connection", "err", err)
+		os.Exit(1)
 	}
 	defer db.Close()
 	if err := db.Ping(); err != nil {
-		log.Fatalf("gateway: failed to ping postgres: %v", err)
+		slog.Error("gateway: failed to ping postgres", "err", err)
+		os.Exit(1)
 	}
 	slog.Info("gateway: connected to Postgres")
 
@@ -66,13 +69,15 @@ func main() {
 	if certFile != "" && keyFile != "" {
 		slog.Info("gateway: WSS server starting", "port", cfg.Port)
 		if err := http.ListenAndServeTLS(":"+cfg.Port, certFile, keyFile, mux); err != nil {
-			log.Fatalf("gateway: server failed TLS: %v", err)
+			slog.Error("gateway: server failed TLS", "err", err)
+			os.Exit(1)
 		}
 		return
 	}
 
 	slog.Info("gateway: WebSocket server starting", "port", cfg.Port)
 	if err := http.ListenAndServe(":"+cfg.Port, mux); err != nil {
-		log.Fatalf("gateway: server failed: %v", err)
+		slog.Error("gateway: server failed", "err", err)
+		os.Exit(1)
 	}
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { logError } from "@/lib/logging";
 import React, { useEffect, useRef } from "react";
 import {
   Mic,
@@ -47,7 +48,7 @@ function RemoteAudioPlayer({ track, muted }: RemoteAudioPlayerProps) {
     try {
       audioTrack.setVolume(muted ? 0.0 : 1.0);
     } catch (err) {
-      console.warn("[Voice] Failed to adjust track volume:", err);
+      logError("[Voice] Failed to adjust track volume:", err, "warn");
     }
   }, [track, muted]);
 

@@ -240,7 +240,12 @@ func (c *Client) readPump() {
 		_, rawMsg, err := c.conn.ReadMessage()
 		if err != nil {
 			if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseAbnormalClosure) {
-				slog.Warn("gateway: unexpected close", "userID", c.userID, "err", err)
+				var closeErr *websocket.CloseError
+				if errors.As(err, &closeErr) {
+					slog.Warn("gateway: unexpected close", "userID", c.userID, "close_code", closeErr.Code)
+				} else {
+					slog.Warn("gateway: unexpected close", "userID", c.userID, "err", err)
+				}
 			}
 			break
 		}

@@ -1,5 +1,6 @@
 "use client";
 
+import { logError } from "@/lib/logging";
 import React, { Component, type ReactNode } from "react";
 
 interface ErrorBoundaryProps {
@@ -22,9 +23,9 @@ export default class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBo
     return { hasError: true, error };
   }
 
-  componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
+  componentDidCatch(error: Error) {
     // Future: send to error reporting service (Sentry, etc.)
-    console.error("[ErrorBoundary] Uncaught error:", error, errorInfo);
+    logError("[ErrorBoundary] Uncaught error", error);
   }
 
   handleReset = () => {

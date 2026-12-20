@@ -3,6 +3,7 @@ package media
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
@@ -210,7 +211,7 @@ func (s *service) StartCleanupJob(ctx context.Context, interval time.Duration) {
 func (s *service) cleanupExpiredUploads(ctx context.Context) {
 	uploads, err := s.repo.GetExpiredUploads(ctx)
 	if err != nil {
-		fmt.Printf("Cleanup job failed to get expired uploads: %v\n", err)
+		slog.Error("Cleanup job failed to get expired uploads", "err", err)
 		return
 	}
 
@@ -218,7 +219,7 @@ func (s *service) cleanupExpiredUploads(ctx context.Context) {
 		// 1. Delete from S3
 		err := s.storage.Delete(ctx, u.ObjectKey)
 		if err != nil {
-			fmt.Printf("Cleanup job failed to delete object %s: %v\n", u.ObjectKey, err)
+			slog.Error("Cleanup job failed to delete object", "upload_id", u.ID, "err", err)
 			// Continue anyway to delete the record, or leave it for next time. We'll leave it if S3 fails.
 			continue
 		}

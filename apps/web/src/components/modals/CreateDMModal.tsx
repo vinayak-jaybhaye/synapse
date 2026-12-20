@@ -1,6 +1,7 @@
 /* eslint-disable @next/next/no-img-element */
 "use client";
 
+import { logError } from "@/lib/logging";
 import React, { useState, useEffect } from "react";
 import { X, Search, Loader2 } from "lucide-react";
 import { useDMs } from "../../services/query/useDMs";
@@ -43,7 +44,7 @@ export default function CreateDMModal({ open, onClose }: CreateDMModalProps) {
           const results = await usersApi.search(searchQuery.trim());
           setSearchResults(results || []);
         } catch (err: unknown) {
-          console.error("Search failed:", err);
+          logError("Search failed:", err);
           setSearchResults([]);
         } finally {
           setIsSearching(false);

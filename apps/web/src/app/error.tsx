@@ -1,5 +1,6 @@
 "use client";
 
+import { logError } from "@/lib/logging";
 import { useEffect } from "react";
 import Link from "next/link";
 import { AlertTriangle, RotateCcw, Home } from "lucide-react";
@@ -12,7 +13,7 @@ export default function GlobalError({
   reset: () => void;
 }) {
   useEffect(() => {
-    console.error("[Error Page]", error);
+    logError("[Error Page]", error);
   }, [error]);
 
   return (

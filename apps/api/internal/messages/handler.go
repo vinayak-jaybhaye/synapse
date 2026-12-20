@@ -1,7 +1,7 @@
 package messages
 
 import (
-	"log"
+	"log/slog"
 	"net/http"
 	"strconv"
 
@@ -92,14 +92,16 @@ func (h *Handler) SendMessage(c *gin.Context) {
 
 	var req CreateMessageRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		log.Println("DEBUG SendMessage ShouldBindJSON error:", err)
+		slog.Debug("message request validation failed", "err", err)
 		errors.HandleError(c, errors.NewBadRequest("invalid request body: "+err.Error()))
 		return
 	}
 
 	msg, err := h.svc.SendMessage(c.Request.Context(), channelID, userID, &req)
 	if err != nil {
-		log.Println("DEBUG SendMessage service error:", err)
+		if apiErr, ok := err.(*errors.APIError); !ok || apiErr.Status >= http.StatusInternalServerError {
+			slog.Error("message send failed", "err", err, "channel_id", channelID, "user_id", userID)
+		}
 		errors.HandleError(c, err)
 		return
 	}

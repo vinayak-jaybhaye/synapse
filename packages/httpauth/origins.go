@@ -22,14 +22,14 @@ func ParseAllowedOrigins(raw string) (map[string]bool, error) {
 		raw = "http://localhost:3000,http://127.0.0.1:3000"
 	}
 	origins := make(map[string]bool)
-	for _, entry := range strings.Split(raw, ",") {
+	for index, entry := range strings.Split(raw, ",") {
 		origin := strings.TrimSpace(entry)
 		parsed, err := url.Parse(origin)
 		if err != nil || strings.Contains(origin, "*") || (parsed.Scheme != "http" && parsed.Scheme != "https") ||
 			parsed.Hostname() == "" || parsed.User != nil || parsed.Path != "" ||
 			parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" ||
 			origin != parsed.Scheme+"://"+parsed.Host {
-			return nil, fmt.Errorf("ALLOWED_ORIGINS must contain exact http(s) origins such as http://localhost:3000; invalid entry %q", origin)
+			return nil, fmt.Errorf("ALLOWED_ORIGINS must contain exact http(s) origins such as http://localhost:3000; invalid entry at position %d", index+1)
 		}
 		origins[origin] = true
 	}

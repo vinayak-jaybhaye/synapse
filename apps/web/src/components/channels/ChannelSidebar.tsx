@@ -1,6 +1,7 @@
 /* eslint-disable @next/next/no-img-element */
 "use client";
 
+import { logError } from "@/lib/logging";
 import React, { useState, useEffect } from "react";
 import { useGuildStore } from "../../store/guild-store";
 import { useChannelStore } from "../../store/channel-store";
@@ -156,7 +157,7 @@ export default function ChannelSidebar({ onChannelClick }: ChannelSidebarProps =
       try {
         await room.switchActiveDevice("audioinput", deviceId);
       } catch (err) {
-        console.error("[Voice] Failed to switch microphone input device:", err);
+        logError("[Voice] Failed to switch microphone input device:", err);
       }
     }
   };
@@ -167,7 +168,7 @@ export default function ChannelSidebar({ onChannelClick }: ChannelSidebarProps =
       try {
         await room.switchActiveDevice("videoinput", deviceId);
       } catch (err) {
-        console.error("[Voice] Failed to switch video camera input device:", err);
+        logError("[Voice] Failed to switch video camera input device:", err);
       }
     }
   };
@@ -178,7 +179,7 @@ export default function ChannelSidebar({ onChannelClick }: ChannelSidebarProps =
       try {
         await room.switchActiveDevice("audiooutput", deviceId);
       } catch (err) {
-        console.error("[Voice] Failed to switch audio output speaker device:", err);
+        logError("[Voice] Failed to switch audio output speaker device:", err);
       }
     }
   };

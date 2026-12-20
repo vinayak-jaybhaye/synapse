@@ -2,7 +2,7 @@ package config
 
 import (
 	"fmt"
-	"log"
+	"log/slog"
 	"os"
 
 	"github.com/synapse/httpauth"
@@ -23,11 +23,12 @@ type Config struct {
 	AllowedOrigins    map[string]bool
 }
 
-// requireEnv fetches the environment variable or calls log.Fatalf to fail fast if missing.
+// requireEnv fetches the environment variable or fails fast if missing.
 func requireEnv(key string) string {
 	val := os.Getenv(key)
 	if val == "" {
-		log.Fatalf("gateway config error: required environment variable %s is not set", key)
+		slog.Error("gateway config error: required environment variable is not set", "variable", key)
+		os.Exit(1)
 	}
 	return val
 }
@@ -37,7 +38,8 @@ func requireEnv(key string) string {
 func Load() *Config {
 	allowedOrigins, err := httpauth.ParseAllowedOrigins(os.Getenv("ALLOWED_ORIGINS"))
 	if err != nil {
-		log.Fatal(err)
+		slog.Error("Invalid ALLOWED_ORIGINS configuration: expected comma-separated exact HTTP origins", "err", err)
+		os.Exit(1)
 	}
 	return &Config{
 		Port:              requireEnv("GATEWAY_PORT"),

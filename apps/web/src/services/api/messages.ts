@@ -9,7 +9,6 @@ export const messagesApi = {
   ): Promise<Message[]> => {
     const url = `/channels/${channelId}/messages?limit=${limit}${before ? `&before=${before}` : ""}`;
     const response = await api.get<Message[]>(url);
-    console.log(response.data);
     return response.data || [];
   },
 

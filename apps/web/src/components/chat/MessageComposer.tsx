@@ -1,5 +1,6 @@
 "use client";
 
+import { logError } from "@/lib/logging";
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { useUIStore } from "../../store/ui-store";
 import { Paperclip, Smile, Send } from "lucide-react";
@@ -91,7 +92,9 @@ export default function MessageComposer({
     return () => {
       pendingUploadsRef.current.forEach((upload) => {
         if (!signal.aborted && upload.uploadId && upload.state !== "UPLOADED") {
-          mediaApi.cancelUpload(upload.uploadId).catch(console.error);
+          mediaApi
+            .cancelUpload(upload.uploadId)
+            .catch((err) => logError("Failed to cancel upload", err));
         }
         if (upload.previewUrl) {
           URL.revokeObjectURL(upload.previewUrl);
@@ -393,7 +396,7 @@ export default function MessageComposer({
       try {
         await mediaApi.cancelUpload(upload.uploadId);
       } catch (e) {
-        console.error("Failed to cancel upload on backend", e);
+        logError("Failed to cancel upload on backend", e);
       }
     }
   };

@@ -1,5 +1,6 @@
 "use client";
 
+import { logError } from "@/lib/logging";
 import React, { useState } from "react";
 import { useGuildStore } from "../../../store/guild-store";
 import { useGuildInvites, useCreateInvite } from "../../../services/query/useInvites";
@@ -48,7 +49,7 @@ export default function InvitesTab() {
       setShowCreateModal(false);
       refetch();
     } catch (err) {
-      console.error("Failed to create invite:", err);
+      logError("Failed to create invite:", err);
     }
   };
 
@@ -57,7 +58,7 @@ export default function InvitesTab() {
       setDeletingCode(code);
       await deleteInvite(code);
     } catch (err) {
-      console.error("Failed to delete invite:", err);
+      logError("Failed to delete invite:", err);
     } finally {
       setDeletingCode(null);
     }

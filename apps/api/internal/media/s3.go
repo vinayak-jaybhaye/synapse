@@ -3,13 +3,14 @@ package media
 import (
 	"context"
 	"fmt"
-	"log"
+	"log/slog"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/smithy-go/logging"
 	appConfig "github.com/synapse/api/internal/config"
 )
 
@@ -23,6 +24,7 @@ type s3Storage struct {
 func NewS3Storage(ctx context.Context, cfg *appConfig.Config) (Storage, error) {
 	awsCfg, err := config.LoadDefaultConfig(ctx,
 		config.WithRegion(cfg.AWSRegion),
+		config.WithLogger(logging.Nop{}),
 		config.WithCredentialsProvider(credentials.NewStaticCredentialsProvider(
 			cfg.AWSAccessKeyID,
 			cfg.AWSSecretAccessKey,
@@ -57,7 +59,7 @@ func (s *s3Storage) PresignPut(ctx context.Context, key string, contentType stri
 		ContentType: aws.String(contentType),
 	}, s3.WithPresignExpires(expires))
 	if err != nil {
-		log.Printf("Failed to generate presigned PUT url for key %s: %v", key, err)
+		slog.Error("Failed to generate presigned PUT URL", "err", err)
 		return "", ErrStorageFailure
 	}
 
@@ -71,7 +73,7 @@ func (s *s3Storage) PresignGet(ctx context.Context, key string, expires time.Dur
 		Key:    aws.String(key),
 	}, s3.WithPresignExpires(expires))
 	if err != nil {
-		log.Printf("Failed to generate presigned GET url for key %s: %v", key, err)
+		slog.Error("Failed to generate presigned GET URL", "err", err)
 		return "", ErrStorageFailure
 	}
 
@@ -85,7 +87,7 @@ func (s *s3Storage) Delete(ctx context.Context, key string) error {
 		Key:    aws.String(key),
 	})
 	if err != nil {
-		log.Printf("Failed to delete object key %s: %v", key, err)
+		slog.Error("Failed to delete storage object", "err", err)
 		return ErrStorageFailure
 	}
 

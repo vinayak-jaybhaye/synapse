@@ -1,5 +1,6 @@
 "use client";
 
+import { logError } from "@/lib/logging";
 import React, { useEffect, useRef, useState, useCallback } from "react";
 import {
   Mic,
@@ -249,7 +250,7 @@ export default function VoiceChannelView({ channelName }: VoiceChannelViewProps)
         .then(() => {
           setIsFullscreen(true);
         })
-        .catch(console.error);
+        .catch((err) => logError("Failed to enter fullscreen", err));
     } else {
       document.exitFullscreen();
       setIsFullscreen(false);
@@ -429,7 +430,7 @@ export default function VoiceChannelView({ channelName }: VoiceChannelViewProps)
       setReplyTarget(null);
       scrollToBottom("smooth");
     } catch (err) {
-      console.error(err);
+      logError("Failed to send message in voice channel", err);
     }
   };
 

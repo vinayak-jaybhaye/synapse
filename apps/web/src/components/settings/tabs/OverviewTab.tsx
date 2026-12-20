@@ -1,5 +1,6 @@
 "use client";
 
+import { logError } from "@/lib/logging";
 import React, { useState } from "react";
 import { useGuildPermissions } from "../../../hooks/usePermissions";
 import { guildsApi } from "../../../services/api/guilds";
@@ -34,11 +35,15 @@ export default function OverviewTab({ activeGuild }: OverviewTabProps) {
   const handleDiscard = async () => {
     const signal = getAccountSignal();
     if (data.iconUploadId) {
-      await mediaApi.cancelUpload(data.iconUploadId).catch(console.error);
+      await mediaApi
+        .cancelUpload(data.iconUploadId)
+        .catch((err) => logError("Failed to cancel upload", err));
     }
     if (signal.aborted) return;
     if (data.bannerUploadId) {
-      await mediaApi.cancelUpload(data.bannerUploadId).catch(console.error);
+      await mediaApi
+        .cancelUpload(data.bannerUploadId)
+        .catch((err) => logError("Failed to cancel upload", err));
     }
     reset();
   };
@@ -94,7 +99,7 @@ export default function OverviewTab({ activeGuild }: OverviewTabProps) {
       handleChange("bannerUploadId", null);
       reset();
     } catch (err) {
-      console.error("Failed to save guild overview", err);
+      logError("Failed to save guild overview", err);
     } finally {
       setIsSaving(false);
     }
@@ -138,7 +143,9 @@ export default function OverviewTab({ activeGuild }: OverviewTabProps) {
             disabled={!canManageGuild}
             onUploadSuccess={(id) => {
               if (data.bannerUploadId)
-                mediaApi.cancelUpload(data.bannerUploadId).catch(console.error);
+                mediaApi
+                  .cancelUpload(data.bannerUploadId)
+                  .catch((err) => logError("Failed to cancel upload", err));
               handleChange("bannerUploadId", id);
               handleChange("removeBanner", false);
             }}
@@ -163,7 +170,9 @@ export default function OverviewTab({ activeGuild }: OverviewTabProps) {
               disabled={!canManageGuild}
               onUploadSuccess={(id) => {
                 if (data.iconUploadId)
-                  mediaApi.cancelUpload(data.iconUploadId).catch(console.error);
+                  mediaApi
+                    .cancelUpload(data.iconUploadId)
+                    .catch((err) => logError("Failed to cancel upload", err));
                 handleChange("iconUploadId", id);
                 handleChange("removeIcon", false);
               }}

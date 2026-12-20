@@ -6,9 +6,15 @@ The API intercepts incoming requests using standard Gin middleware to handle sec
 
 The global middleware stack is applied to the Gin router in `cmd/server/main.go` before any routes are registered:
 
-1. **Recovery Middleware (`middleware.RecoveryMiddleware`)**: Catches any panics that occur during request handling, preventing the server from crashing and returning a safe `500 Internal Server Error`.
-2. **Logging Middleware (`middleware.LoggingMiddleware`)**: Logs the HTTP method, path, status code, and latency of every request.
+1. **Logging Middleware (`middleware.LoggingMiddleware`)** records the HTTP method, matched route template, status and latency, including recovered errors.
+2. **Recovery Middleware (`middleware.RecoveryMiddleware`)** catches request panics, records their type and call frames, and returns a safe `500 Internal Server Error`.
 3. **CORS Middleware (`middleware.CORSMiddleware`)**: Validates the `Origin` header against the allowed origins specified in the configuration, handling pre-flight `OPTIONS` requests and attaching necessary access-control headers.
+
+## Logging
+
+The API, gateway and relay share a structured logger in `packages/safelog`. Errors are recorded using their type, standard SQLSTATE or HTTP status when available, and operation-specific metadata. Raw error messages, request URLs, query strings, credentials, request and response bodies and event payloads are excluded from application logs. Browser error logging follows the same policy.
+
+The gateway load balancer records a route label, status, upstream status and latency. Its request-level error log is suppressed because Nginx includes the full request line in error messages. The development PostgreSQL service disables parameter logging, ordinary error statement logging and verbose error details. Production infrastructure and any additional reverse proxies should also omit credential-bearing URLs, headers, SQL parameter values and request bodies from their own logs.
 
 ## Authentication & Session Validation
 

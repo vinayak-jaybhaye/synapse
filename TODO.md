@@ -11,7 +11,7 @@ Work through the phases in order of priority. Each phase has independently actio
 - [x] Make frontend logout revoke the server-side session and clear sensitive React Query and Zustand state.
 - [x] Invalidate existing WebSocket connections when their session or device expires or is revoked. Reject repeated identification on an established connection.
 - [x] Move browser authentication to secure HTTP-only cookies where practical. Restrict WebSocket origins and remove query-string session tokens. Add CSRF protection where needed.
-- [ ] Remove session tokens, login responses and private message payloads from production logs.
+- [x] Remove session tokens, login responses and private message payloads from production logs.
 - [ ] Add access checks to voice participant listing, voice joins and moderation operations. Verify channel type and visibility before granting LiveKit access.
 - [ ] Validate message and attachment authorization, including `VIEW_CHANNEL`, `ATTACH_FILES`, upload ownership, category, channel scope and expiry.
 - [ ] Verify uploaded objects in S3 before marking uploads complete. Enforce actual file sizes and content types and handle expired or missing objects.

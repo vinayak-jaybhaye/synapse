@@ -180,7 +180,7 @@ func (w *Worker) publishEvent(ctx context.Context, e OutboxEvent) bool {
 	err = w.rdb.Publish(ctx, streamName, string(b)).Err()
 
 	if err != nil {
-		slog.Error("failed to publish to redis pub/sub", "err", err, "stream", streamName)
+		slog.Error("failed to publish to redis pub/sub", "err", err, "event_id", e.ID, "partition", w.partition)
 		return false
 	}
 	return true

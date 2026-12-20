@@ -1,5 +1,6 @@
 /* eslint-disable @next/next/no-img-element */
 "use client";
+import { logError } from "@/lib/logging";
 import React, { useState, useRef } from "react";
 import { Camera, X, RefreshCw } from "lucide-react";
 import { mediaApi } from "../../services/api/media";
@@ -107,7 +108,7 @@ export default function MediaUploadControl({
       onUploadSuccess(upload_id);
     } catch (err: unknown) {
       if (signal.aborted) return;
-      console.error("Upload failed", err);
+      logError("Upload failed", err);
       setError(normalizeError(err).message);
       setPreviewUrl(null);
       onPreviewChange?.(null);

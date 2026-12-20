@@ -1,5 +1,6 @@
 /* eslint-disable @next/next/no-img-element */
 "use client";
+import { logError } from "@/lib/logging";
 import React from "react";
 import { UserProfile } from "../../../types";
 import { getMediaUrl } from "../../../lib/media";
@@ -41,7 +42,7 @@ export default function UserProfileCard({ profile, isLoading, onClose }: UserPro
       }
       if (onClose) onClose();
     } catch (err) {
-      console.error("Failed to start DM:", err);
+      logError("Failed to start DM:", err);
     }
   };
   if (isLoading) {

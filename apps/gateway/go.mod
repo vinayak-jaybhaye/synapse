@@ -6,6 +6,8 @@ replace github.com/synapse/permissions => ../../packages/permissions
 
 replace github.com/synapse/httpauth => ../../packages/httpauth
 
+replace github.com/synapse/safelog => ../../packages/safelog
+
 require (
 	github.com/DATA-DOG/go-sqlmock v1.5.2
 	github.com/google/uuid v1.6.0
@@ -15,6 +17,7 @@ require (
 	github.com/redis/go-redis/v9 v9.21.0
 	github.com/synapse/httpauth v0.0.0
 	github.com/synapse/permissions v0.0.0
+	github.com/synapse/safelog v0.0.0
 )
 
 require (

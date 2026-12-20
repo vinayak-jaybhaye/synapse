@@ -1,21 +1,23 @@
 package middleware
 
 import (
+	"fmt"
 	"log/slog"
 	"net/http"
-	"runtime/debug"
+	"runtime"
 
 	"github.com/gin-gonic/gin"
 )
 
-// RecoveryMiddleware recovers from GIN route execution panics, logs stack, and aborts with a 500 error.
+// RecoveryMiddleware recovers from request panics without logging their
+// potentially sensitive values or stack arguments.
 func RecoveryMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		defer func() {
-			if err := recover(); err != nil {
+			if recovered := recover(); recovered != nil {
 				slog.Error("Panic recovered during request handling",
-					"error", err,
-					"stack", string(debug.Stack()),
+					"panic_type", fmt.Sprintf("%T", recovered),
+					"stack", panicFrames(),
 				)
 				c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{
 					"code":    "INTERNAL_SERVER_ERROR",
@@ -25,4 +27,21 @@ func RecoveryMiddleware() gin.HandlerFunc {
 		}()
 		c.Next()
 	}
+}
+
+// Runtime frame metadata preserves the call sites without formatting argument
+// values, panic messages or local variables.
+func panicFrames() []string {
+	var pcs [32]uintptr
+	n := runtime.Callers(2, pcs[:])
+	frames := runtime.CallersFrames(pcs[:n])
+	stack := make([]string, 0, n)
+	for {
+		frame, more := frames.Next()
+		stack = append(stack, fmt.Sprintf("%s:%d", frame.Function, frame.Line))
+		if !more {
+			break
+		}
+	}
+	return stack
 }

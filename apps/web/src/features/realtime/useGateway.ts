@@ -70,7 +70,6 @@ export function useGateway() {
         }
         return;
       }
-      console.log("[Gateway Hook Received Event]", event);
       if (event.op !== GatewayOps.DISPATCH) return;
 
       const payload = event.d as Record<string, unknown>;

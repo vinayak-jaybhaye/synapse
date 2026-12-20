@@ -14,17 +14,18 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/synapse/relay/internal/config"
 	"github.com/synapse/relay/internal/worker"
+	"github.com/synapse/safelog"
 )
 
 func main() {
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	slog.SetDefault(logger)
+	safelog.Install(os.Stdout)
+	redis.SetLogger(safelog.RedisLogger{})
 
 	slog.Info("Starting Synapse Outbox Relay...")
 
 	cfg, err := config.LoadConfig()
 	if err != nil {
-		slog.Error("Failed to load config", "err", err)
+		slog.Error("Invalid relay configuration: check WORKER_PARTITION", "err", err)
 		os.Exit(1)
 	}
 

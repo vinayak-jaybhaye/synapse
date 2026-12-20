@@ -7,7 +7,6 @@ import { useGuildStore } from "../../store/guild-store";
 import { useBlockStore } from "../../store/block-store";
 import { useMessages } from "../../services/query/useMessages";
 import { useChannels } from "../../services/query/useChannels";
-import { useGuilds } from "../../services/query/useGuilds";
 import { useDMs } from "../../services/query/useDMs";
 import { useUIStore } from "../../store/ui-store";
 import { Hash, Volume2, Loader2, ArrowDown, AtSign, Menu, Users, Bell } from "lucide-react";
@@ -16,7 +15,7 @@ import { getMediaUrl } from "../../lib/media";
 import MessageComposer from "../chat/MessageComposer";
 import TypingIndicator from "./TypingIndicator";
 import { useChannelPermissions } from "../../hooks/usePermissions";
-import { Message, PermissionFlags, hasPermission, UserSummary } from "../../types";
+import { Message, UserSummary } from "../../types";
 import VoiceChannelView from "../voice/VoiceChannelView";
 import { useUserProfile } from "../../features/profile/api/use-profile";
 import { messagesApi } from "../../services/api/messages";
@@ -47,11 +46,9 @@ export default function ChatArea() {
     }
   };
   const { activeGuildId } = useGuildStore();
-  const { guilds } = useGuilds();
   const { channels } = useChannels(activeGuildId || undefined);
   const { dms } = useDMs();
 
-  const activeGuild = guilds.find((g) => g.id === activeGuildId);
   const activeChannel = channels.find((c) => c.id === activeChannelId);
 
   const isPendingDM = activeChannelId?.startsWith("pending-dm-");
@@ -74,24 +71,6 @@ export default function ChatArea() {
 
   const isBlocked = useBlockStore((s) => s.isBlocked);
   const isDMBlocked = activeDM ? isBlocked(activeDM.recipient.id) : false;
-
-  useEffect(() => {
-    if (!activeGuild && !activeChannel) return;
-
-    const printPerms = (name: string, permString: string | undefined) => {
-      if (!permString) return;
-      const results: Record<string, string> = {};
-      for (const [key, value] of Object.entries(PermissionFlags)) {
-        results[key] = hasPermission(permString, value) ? "YES" : "NO";
-      }
-      console.table(results);
-    };
-
-    printPerms("Guild", activeGuild?.permissions);
-    if (activeChannel) {
-      printPerms("Channel", activeChannel?.permissions);
-    }
-  }, [activeGuild, activeChannel]);
 
   const {
     messages,

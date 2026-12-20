@@ -1,5 +1,6 @@
 "use client";
 
+import { logError } from "@/lib/logging";
 import React, { useEffect } from "react";
 import { useVoiceStore } from "../../features/voice/voiceStore";
 import ParticipantTile from "./ParticipantTile";
@@ -27,7 +28,7 @@ export default function VoiceParticipantsList({ channelId }: VoiceParticipantsLi
         });
       })
       .catch((err) => {
-        console.error("Failed to fetch initial voice states for channel", channelId, err);
+        logError("Failed to fetch initial voice states", err);
       });
 
     return () => {

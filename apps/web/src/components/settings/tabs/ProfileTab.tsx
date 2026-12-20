@@ -1,6 +1,7 @@
 /* eslint-disable @next/next/no-img-element */
 "use client";
 
+import { logError } from "@/lib/logging";
 import React, { useState } from "react";
 import { LogOut, User, ShieldBan } from "lucide-react";
 import { useAuthStore } from "../../../store/auth-store";
@@ -74,11 +75,15 @@ export default function ProfileTab() {
   const handleDiscard = async () => {
     const signal = getAccountSignal();
     if (data.avatarUploadId) {
-      await mediaApi.cancelUpload(data.avatarUploadId).catch(console.error);
+      await mediaApi
+        .cancelUpload(data.avatarUploadId)
+        .catch((err) => logError("Failed to cancel upload", err));
     }
     if (signal.aborted) return;
     if (data.bannerUploadId) {
-      await mediaApi.cancelUpload(data.bannerUploadId).catch(console.error);
+      await mediaApi
+        .cancelUpload(data.bannerUploadId)
+        .catch((err) => logError("Failed to cancel upload", err));
     }
     setAvatarPreview(null);
     setBannerPreview(null);
@@ -138,7 +143,7 @@ export default function ProfileTab() {
       setBannerPreview(null);
       reset();
     } catch (err) {
-      console.error("Failed to save profile", err);
+      logError("Failed to save profile", err);
     } finally {
       setIsSaving(false);
     }
@@ -195,7 +200,9 @@ export default function ProfileTab() {
               currentUrl={currentBannerUrl}
               onUploadSuccess={(id) => {
                 if (data.bannerUploadId)
-                  mediaApi.cancelUpload(data.bannerUploadId).catch(console.error);
+                  mediaApi
+                    .cancelUpload(data.bannerUploadId)
+                    .catch((err) => logError("Failed to cancel upload", err));
                 handleChange("bannerUploadId", id);
                 handleChange("removeBanner", false);
               }}
@@ -212,7 +219,9 @@ export default function ProfileTab() {
               currentUrl={currentAvatarUrl}
               onUploadSuccess={(id) => {
                 if (data.avatarUploadId)
-                  mediaApi.cancelUpload(data.avatarUploadId).catch(console.error);
+                  mediaApi
+                    .cancelUpload(data.avatarUploadId)
+                    .catch((err) => logError("Failed to cancel upload", err));
                 handleChange("avatarUploadId", id);
                 handleChange("removeAvatar", false);
               }}

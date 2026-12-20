@@ -2,13 +2,13 @@ package main
 
 import (
 	"context"
-	"log"
 	"log/slog"
 	"os"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	_ "github.com/joho/godotenv/autoload"
+	"github.com/redis/go-redis/v9"
 	"github.com/synapse/api/internal/audit"
 	"github.com/synapse/api/internal/auth"
 	"github.com/synapse/api/internal/blocks"
@@ -28,31 +28,35 @@ import (
 	"github.com/synapse/api/internal/snowflake"
 	"github.com/synapse/api/internal/users"
 	"github.com/synapse/api/internal/voice"
+	"github.com/synapse/safelog"
 )
 
 func main() {
 	// 1. Initialize structured logging
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	slog.SetDefault(logger)
+	safelog.Install(os.Stdout)
+	redis.SetLogger(safelog.RedisLogger{})
 
 	slog.Info("Starting Synapse API Server bootstrapping...")
 
 	// 2. Load Configuration
 	cfg, err := config.LoadConfig()
 	if err != nil {
-		log.Fatalf("Failed to load environment configuration: %v", err)
+		slog.Error("Invalid ALLOWED_ORIGINS configuration: expected comma-separated exact HTTP origins", "err", err)
+		os.Exit(1)
 	}
 
 	// 3. Initialize Snowflake ID Generator Node
 	if err := snowflake.InitNode(cfg.NodeID); err != nil {
-		log.Fatalf("Failed to initialize Snowflake node: %v", err)
+		slog.Error("Failed to initialize Snowflake node", "err", err)
+		os.Exit(1)
 	}
 	slog.Info("Snowflake ID generator initialized", "node_id", cfg.NodeID)
 
 	// 4. Initialize Database Connections (Postgres & Redis)
 	db, err := database.Connect(cfg)
 	if err != nil {
-		log.Fatalf("Failed to initialize databases: %v", err)
+		slog.Error("Failed to initialize databases", "err", err)
+		os.Exit(1)
 	}
 	defer db.Close()
 
@@ -94,7 +98,8 @@ func main() {
 	// Media Service
 	s3Storage, err := media.NewS3Storage(context.Background(), cfg)
 	if err != nil {
-		log.Fatalf("Failed to initialize media storage: %v", err)
+		slog.Error("Failed to initialize media storage", "err", err)
+		os.Exit(1)
 	}
 	mediaRepo := media.NewPGRepository(db.PG)
 	mediaService := media.NewService(s3Storage, mediaRepo)
@@ -158,8 +163,8 @@ func main() {
 	r := gin.New()
 
 	// Apply Middlewares
-	r.Use(middleware.RecoveryMiddleware())
 	r.Use(middleware.LoggingMiddleware())
+	r.Use(middleware.RecoveryMiddleware())
 	r.Use(middleware.CORSMiddleware(cfg.AllowedOrigins))
 
 	// 9. Register Routes
@@ -186,13 +191,15 @@ func main() {
 	if certFile != "" && keyFile != "" {
 		slog.Info("Synapse Core HTTPS API server running", "port", cfg.Port)
 		if err := r.RunTLS(":"+cfg.Port, certFile, keyFile); err != nil {
-			log.Fatalf("Server failed to run TLS: %v", err)
+			slog.Error("Server failed to run TLS", "err", err)
+			os.Exit(1)
 		}
 		return
 	}
 
 	slog.Info("Synapse Core HTTP API server running", "port", cfg.Port)
 	if err := r.Run(":" + cfg.Port); err != nil {
-		log.Fatalf("Server failed to run: %v", err)
+		slog.Error("Server failed to run", "err", err)
+		os.Exit(1)
 	}
 }

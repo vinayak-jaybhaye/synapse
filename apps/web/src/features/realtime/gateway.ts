@@ -100,13 +100,13 @@ export class WebSocketGateway {
         const msg = JSON.parse(ev.data) as GatewayEvent;
         this.handleMessage(ws, msg);
       } catch {
-        console.error("[Gateway] Failed to parse message", ev.data);
+        console.error("[Gateway] Failed to parse message");
       }
     };
 
     ws.onclose = (ev) => {
       if (this.ws !== ws) return;
-      console.log("[Gateway] WebSocket closed", ev.code, ev.reason);
+      console.log("[Gateway] WebSocket closed", ev.code);
       this.ws = null;
       this.stopHeartbeat();
       if (ev.code === INVALID_SESSION_CLOSE_CODE) {
@@ -125,15 +125,14 @@ export class WebSocketGateway {
       }
     };
 
-    ws.onerror = (err) => {
+    ws.onerror = () => {
       if (this.ws !== ws) return;
-      console.error("[Gateway] WebSocket error", err);
+      console.error("[Gateway] WebSocket error");
       ws.close();
     };
   }
 
   private handleMessage(ws: WebSocket, msg: GatewayEvent) {
-    console.log("[Gateway Event]", msg);
     switch (msg.op) {
       case GatewayOps.HELLO: {
         const data = msg.d as { heartbeat_interval: number };
@@ -183,7 +182,7 @@ export class WebSocketGateway {
         break;
 
       default:
-        console.warn("[Gateway] Unhandled op", msg.op);
+        console.warn("[Gateway] Unhandled operation");
     }
   }
 
