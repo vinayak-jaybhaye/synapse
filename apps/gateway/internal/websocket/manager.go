@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -28,6 +29,7 @@ const (
 	maxMessageSize           = 8192             // Maximum frame size 8KB
 	typingChannelInterval    = 3 * time.Second
 	typingConnectionInterval = 250 * time.Millisecond
+	closeInvalidSession      = 4001 // Application close code for invalid credentials.
 )
 
 // MessageType mirrors the event type discriminator used on the wire.
@@ -284,7 +286,13 @@ func (c *Client) handleIdentify(data json.RawMessage) {
 
 	userID, err := gtwauth.ValidateSession(context.Background(), c.db, token)
 	if err != nil {
-		c.sendControl(mustMarshal(map[string]any{"op": "INVALID_SESSION"}))
+		if errors.Is(err, gtwauth.ErrInvalidSession) {
+			// Deliver the authentication failure as a close frame before closing
+			// the socket; queued dispatch frames can be lost during teardown.
+			_ = c.conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(closeInvalidSession, "invalid session"), time.Now().Add(writeWait))
+		} else {
+			slog.Error("gateway: session validation failed", "err", err)
+		}
 		c.close()
 		return
 	}

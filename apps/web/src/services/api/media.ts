@@ -1,4 +1,4 @@
-import { api } from "../../lib/api";
+import { api, getAccountSignal } from "../../lib/api";
 import { UploadResponse } from "../../types";
 import axios, { AxiosProgressEvent } from "axios";
 
@@ -74,6 +74,7 @@ export const mediaApi = {
         "Content-Type": file.type || "application/octet-stream",
       },
       onUploadProgress,
+      signal: getAccountSignal(),
     });
   },
 

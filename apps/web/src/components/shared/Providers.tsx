@@ -1,8 +1,11 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { QueryClient, QueryClientProvider, MutationCache } from "@tanstack/react-query";
-import { normalizeError } from "../../lib/api";
+import { QueryClientProvider } from "@tanstack/react-query";
+import {
+  bindAccountQueryClient,
+  createAccountQueryClient,
+} from "../../services/query/accountClient";
 import { useUIStore } from "../../store/ui-store";
 import Toast from "./Toast";
 import { useGateway } from "../../features/realtime/useGateway";
@@ -15,32 +18,35 @@ function GatewayListener() {
 }
 
 function BlockedUsersListener() {
-  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   useBlockedUsers();
-
-  if (!isAuthenticated) return null;
   return null;
 }
 
-export default function Providers({ children }: { children: React.ReactNode }) {
-  const [queryClient] = useState(
-    () =>
-      new QueryClient({
-        mutationCache: new MutationCache({
-          onError: (error) => {
-            const { message } = normalizeError(error);
-            useUIStore.getState().showToast(message, "error");
-          },
-        }),
-        defaultOptions: {
-          queries: {
-            staleTime: 30 * 1000, // 30 seconds
-            refetchOnWindowFocus: false,
-            retry: 1,
-          },
-        },
-      }),
+function AccountQueryProvider({
+  children,
+  sessionVersion,
+}: {
+  children: React.ReactNode;
+  sessionVersion: number;
+}) {
+  const [queryClient] = useState(() => createAccountQueryClient(sessionVersion));
+  useEffect(
+    () => bindAccountQueryClient(queryClient, sessionVersion),
+    [queryClient, sessionVersion],
   );
+
+  return (
+    <QueryClientProvider client={queryClient}>
+      <GatewayListener />
+      <BlockedUsersListener />
+      <Toast />
+      {children}
+    </QueryClientProvider>
+  );
+}
+
+export default function Providers({ children }: { children: React.ReactNode }) {
+  const sessionVersion = useAuthStore((s) => s.sessionVersion);
 
   const theme = useUIStore((s) => s.theme);
   const fontSize = useUIStore((s) => s.fontSize);
@@ -65,11 +71,8 @@ export default function Providers({ children }: { children: React.ReactNode }) {
   }, [theme, fontSize, fontFamily, messageDensity]);
 
   return (
-    <QueryClientProvider client={queryClient}>
-      <GatewayListener />
-      <BlockedUsersListener />
-      <Toast />
+    <AccountQueryProvider key={sessionVersion} sessionVersion={sessionVersion}>
       {children}
-    </QueryClientProvider>
+    </AccountQueryProvider>
   );
 }

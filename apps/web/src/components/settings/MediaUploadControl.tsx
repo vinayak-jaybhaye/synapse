@@ -3,7 +3,7 @@
 import React, { useState, useRef } from "react";
 import { Camera, X, RefreshCw } from "lucide-react";
 import { mediaApi } from "../../services/api/media";
-import { normalizeError } from "../../lib/api";
+import { getAccountSignal, normalizeError } from "../../lib/api";
 
 export type UploadCategory = "avatar" | "banner" | "guild-icon" | "guild-banner";
 
@@ -39,6 +39,7 @@ export default function MediaUploadControl({
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    const signal = getAccountSignal();
 
     // Reset error
     setError(null);
@@ -89,25 +90,30 @@ export default function MediaUploadControl({
       }
 
       const { upload_url, upload_id } = uploadInfo;
+      if (signal.aborted) return;
 
       await mediaApi.uploadFileToS3(upload_url, file, (progressEvent) => {
         if (progressEvent.total) {
           setProgress((progressEvent.loaded * 100) / progressEvent.total);
         }
       });
+      if (signal.aborted) return;
 
       // Mark the upload as completed on the backend
       await mediaApi.markUploadComplete(upload_id);
+      if (signal.aborted) return;
 
       // Pass the upload ID back
       onUploadSuccess(upload_id);
     } catch (err: unknown) {
+      if (signal.aborted) return;
       console.error("Upload failed", err);
       setError(normalizeError(err).message);
       setPreviewUrl(null);
       onPreviewChange?.(null);
       if (localUrl) URL.revokeObjectURL(localUrl);
     } finally {
+      if (signal.aborted) URL.revokeObjectURL(localUrl);
       setIsUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
     }

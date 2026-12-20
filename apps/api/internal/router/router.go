@@ -49,13 +49,13 @@ func SetupRoutes(
 		authGroup.POST("/register", authHandler.Register)
 		authGroup.POST("/login", authHandler.Login)
 	}
+	v1.POST("/auth/logout", middleware.LogoutSessionMiddleware(sessionService, cfg.SessionCookieName), authHandler.Logout)
 
 	// Protected Routes Group
 	protected := v1.Group("/")
 	protected.Use(middleware.SessionMiddleware(sessionService, cfg.SessionCookieName))
 	{
 		// Session & Device Management
-		protected.POST("/auth/logout", authHandler.Logout)
 		protected.POST("/auth/logout-all", authHandler.LogoutAll)
 		protected.GET("/users/me/devices", authHandler.GetDevices)
 		protected.GET("/users/@me/devices", authHandler.GetDevices)

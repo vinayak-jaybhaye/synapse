@@ -12,6 +12,7 @@ import { useSettingsForm } from "../../../hooks/useSettingsForm";
 import UnsavedChangesBar from "../UnsavedChangesBar";
 import { mediaApi } from "../../../services/api/media";
 import { getMediaUrl } from "../../../lib/media";
+import { getAccountSignal } from "../../../lib/api";
 
 function BlockedUserItem({ userId }: { userId: string }) {
   const { data: profile, isLoading } = useUserProfile(userId, true);
@@ -71,9 +72,11 @@ export default function ProfileTab() {
   });
 
   const handleDiscard = async () => {
+    const signal = getAccountSignal();
     if (data.avatarUploadId) {
       await mediaApi.cancelUpload(data.avatarUploadId).catch(console.error);
     }
+    if (signal.aborted) return;
     if (data.bannerUploadId) {
       await mediaApi.cancelUpload(data.bannerUploadId).catch(console.error);
     }
@@ -95,7 +98,9 @@ export default function ProfileTab() {
   // Cleanup only on unmount — cancel any unsaved pending uploads
   React.useEffect(() => {
     const saved = savedUploadIdsRef.current;
+    const signal = getAccountSignal();
     return () => {
+      if (signal.aborted) return;
       const avatarId = avatarUploadIdRef.current;
       const bannerId = bannerUploadIdRef.current;
       if (avatarId && !saved.has(avatarId)) {

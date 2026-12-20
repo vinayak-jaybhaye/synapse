@@ -14,14 +14,17 @@ export const authApi = {
     platform: string,
     deviceName?: string,
   ): Promise<AuthResponse> => {
-    const response = await api.post<AuthResponse>("/auth/login", {
-      email,
-      password,
-      device_id: deviceId,
-      platform,
-      device_name: deviceName,
-    });
-    console.log(response.data);
+    const response = await api.post<AuthResponse>(
+      "/auth/login",
+      {
+        email,
+        password,
+        device_id: deviceId,
+        platform,
+        device_name: deviceName,
+      },
+      { timeout: 15_000 },
+    );
     return response.data;
   },
 
@@ -33,20 +36,35 @@ export const authApi = {
     platform: string,
     deviceName?: string,
   ): Promise<AuthResponse> => {
-    const response = await api.post<AuthResponse>("/auth/register", {
-      username,
-      email,
-      password,
-      device_id: deviceId,
-      platform,
-      device_name: deviceName,
-    });
+    const response = await api.post<AuthResponse>(
+      "/auth/register",
+      {
+        username,
+        email,
+        password,
+        device_id: deviceId,
+        platform,
+        device_name: deviceName,
+      },
+      { timeout: 15_000 },
+    );
     return response.data;
   },
 
   getMe: async (): Promise<User> => {
     const response = await api.get<User>("/users/@me");
     return response.data;
+  },
+
+  logout: async (token: string | null): Promise<void> => {
+    await api.post(
+      "/auth/logout",
+      {},
+      {
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        timeout: 5_000,
+      },
+    );
   },
 
   getMeGuilds: async (): Promise<UserGuildDTO[]> => {

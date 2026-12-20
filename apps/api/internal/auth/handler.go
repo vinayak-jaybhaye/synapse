@@ -2,9 +2,9 @@ package auth
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
-	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/synapse/api/internal/config"
@@ -145,37 +145,34 @@ func (h *AuthHandler) Me(c *gin.Context) {
 
 // POST /auth/logout (current session only)
 func (h *AuthHandler) Logout(c *gin.Context) {
-	var tokenStr string
-	cookieVal, err := c.Cookie(h.cfg.SessionCookieName)
-	if err == nil && cookieVal != "" {
-		tokenStr = cookieVal
+	userID, sessionID := c.GetInt64("user_id"), c.GetInt64("session_id")
+	if userID <= 0 || sessionID <= 0 {
+		apierrors.HandleError(c, apierrors.NewUnauthorized("unauthorized"))
+		return
 	}
 
-	if tokenStr == "" {
-		authHeader := c.GetHeader("Authorization")
-		if authHeader != "" {
-			parts := strings.Split(authHeader, " ")
-			if len(parts) == 2 && parts[0] == "Bearer" {
-				tokenStr = parts[1]
-			}
-		}
+	// Revoke the session already authenticated by the middleware. A concurrent
+	// deletion means the session is already gone and logout can succeed.
+	if err := h.sessSvc.RevokeSession(c.Request.Context(), userID, sessionID); err != nil && !errors.Is(err, ErrSessionNotFound) {
+		slog.Error("failed to revoke session during logout", "err", err)
+		apierrors.HandleError(c, apierrors.NewInternal("Unable to revoke session"))
+		return
 	}
 
-	if tokenStr != "" {
-		_ = h.sessSvc.Logout(c.Request.Context(), tokenStr)
+	// Expire only the cookie belonging to the authenticated session. An
+	// explicit bearer logout may race with a new login from another tab.
+	if c.GetBool("clear_session_cookie") {
+		c.SetSameSite(http.SameSiteLaxMode)
+		c.SetCookie(
+			h.cfg.SessionCookieName,
+			"",
+			-1,
+			"/",
+			"",
+			h.cfg.SessionCookieSecure,
+			true,
+		)
 	}
-
-	// Clear session cookie
-	c.SetSameSite(http.SameSiteLaxMode)
-	c.SetCookie(
-		h.cfg.SessionCookieName,
-		"",
-		-1,
-		"/",
-		"",
-		h.cfg.SessionCookieSecure,
-		true,
-	)
 
 	c.JSON(http.StatusOK, gin.H{"message": "successfully logged out"})
 }

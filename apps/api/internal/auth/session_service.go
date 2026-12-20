@@ -20,6 +20,12 @@ var (
 	ErrSessionNotFound    = errors.New("session not found")
 )
 
+// InvalidSessionError represents an invalid credential, as opposed to a
+// failure to read its session or device from storage.
+type InvalidSessionError struct{ reason string }
+
+func (e *InvalidSessionError) Error() string { return e.reason }
+
 // dummyHash is a bcrypt hash of "dummy" used to prevent user-enumeration
 // via timing differences when the email doesn't exist.
 const dummyHash = "$2a$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi"
@@ -197,17 +203,17 @@ func (s *sessionService) ValidateSessionToken(ctx context.Context, token string)
 		return nil, err
 	}
 	if session == nil {
-		return nil, errors.New("session not found")
+		return nil, &InvalidSessionError{reason: "session not found"}
 	}
 
 	// Verify expiration
 	if time.Now().After(session.ExpiresAt) {
-		return nil, errors.New("session expired")
+		return nil, &InvalidSessionError{reason: "session expired"}
 	}
 
 	// Verify revoked state
 	if session.RevokedAt != nil {
-		return nil, errors.New("session revoked")
+		return nil, &InvalidSessionError{reason: "session revoked"}
 	}
 
 	// Verify parent device revoked status
@@ -216,10 +222,10 @@ func (s *sessionService) ValidateSessionToken(ctx context.Context, token string)
 		return nil, err
 	}
 	if device == nil {
-		return nil, errors.New("device not found")
+		return nil, &InvalidSessionError{reason: "device not found"}
 	}
 	if device.Status == "REVOKED" {
-		return nil, errors.New("device revoked")
+		return nil, &InvalidSessionError{reason: "device revoked"}
 	}
 
 	// Update last_used_at / last_seen_at with throttling (5 mins)

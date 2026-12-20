@@ -9,7 +9,7 @@ import UploadAttachmentItem from "./UploadAttachmentItem";
 import { PendingUploadState, Member } from "../../types";
 import { useChannelPermissions } from "../../hooks/usePermissions";
 import { mediaApi } from "../../services/api/media";
-import { normalizeError } from "../../lib/api";
+import { getAccountSignal, normalizeError } from "../../lib/api";
 import { gateway } from "../../features/realtime/gateway";
 
 interface MessageComposerProps {
@@ -87,9 +87,10 @@ export default function MessageComposer({
 
   // Cleanup abandoned uploads on unmount
   useEffect(() => {
+    const signal = getAccountSignal();
     return () => {
       pendingUploadsRef.current.forEach((upload) => {
-        if (upload.uploadId && upload.state !== "UPLOADED") {
+        if (!signal.aborted && upload.uploadId && upload.state !== "UPLOADED") {
           mediaApi.cancelUpload(upload.uploadId).catch(console.error);
         }
         if (upload.previewUrl) {
@@ -198,6 +199,7 @@ export default function MessageComposer({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canSendMessages || !canSend) return;
+    const signal = getAccountSignal();
 
     const rawInputText = inputText;
     // Transform @displayName back to <@user_id> before sending
@@ -239,6 +241,12 @@ export default function MessageComposer({
         if (u.previewUrl) URL.revokeObjectURL(u.previewUrl);
       });
     } catch {
+      if (signal.aborted) {
+        completedUploads.forEach((u) => {
+          if (u.previewUrl) URL.revokeObjectURL(u.previewUrl);
+        });
+        return;
+      }
       // Revert UI state on failure, preserving original @displayName text and mention map
       setInputText(rawInputText);
       if (draftKey) {
@@ -275,6 +283,7 @@ export default function MessageComposer({
 
   const startUpload = useCallback(
     async (uploadState: PendingUploadState) => {
+      const signal = getAccountSignal();
       const MB = 1024 * 1024;
       const MAX_SIZE = 25 * MB;
 
@@ -304,6 +313,7 @@ export default function MessageComposer({
           size: uploadState.file.size,
           content_type: uploadState.file.type || "application/octet-stream",
         });
+        if (signal.aborted) return;
 
         setPendingUploads((prev) =>
           prev.map((u) => (u.id === uploadState.id ? { ...u, uploadId: upload_id } : u)),
@@ -318,6 +328,7 @@ export default function MessageComposer({
             );
           }
         });
+        if (signal.aborted) return;
 
         // 3. Mark Complete
         await mediaApi.markUploadComplete(upload_id);
@@ -328,6 +339,7 @@ export default function MessageComposer({
           ),
         );
       } catch (error: unknown) {
+        if (signal.aborted) return;
         const errorMessage = normalizeError(error).message;
         setPendingUploads((prev) =>
           prev.map((u) => (u.id === uploadState.id ? { ...u, state: "FAILED", errorMessage } : u)),

@@ -1,4 +1,4 @@
-import axios, { AxiosError } from "axios";
+import axios, { AxiosError, CanceledError, InternalAxiosRequestConfig } from "axios";
 
 // ─── API Error Type ──────────────────────────────────────────────────────────
 
@@ -57,37 +57,85 @@ export const api = axios.create({
   withCredentials: true,
 });
 
-// ─── Request Interceptor: Inject Auth Token & Dynamic BaseURL ────────────────
+// Bind API requests to the account active in this document. Closing the scope
+// cancels outstanding requests, including responses from a former session.
+let account = { active: false, token: null as string | null, controller: new AbortController() };
+let invalidSessionHandler: (() => void) | undefined;
 
-api.interceptors.request.use(
-  (config) => {
-    config.baseURL = getApiUrl();
-    if (typeof window !== "undefined") {
-      const token = localStorage.getItem("synapse_token");
-      if (token) {
-        config.headers.Authorization = `Bearer ${token}`;
-      }
+export function closeAccountRequests(): void {
+  account.controller.abort();
+  account = { active: false, token: null, controller: new AbortController() };
+}
+
+export function openAccountRequests(token: string | null): void {
+  closeAccountRequests();
+  account.active = true;
+  account.token = token;
+}
+
+export function getAccountSignal(): AbortSignal {
+  return account.controller.signal;
+}
+
+export function setInvalidSessionHandler(handler: () => void): void {
+  invalidSessionHandler = handler;
+}
+
+type AccountRequestConfig = InternalAxiosRequestConfig & { accountSignal?: AbortSignal };
+
+function isAuthEndpoint(url?: string): boolean {
+  return url === "/auth/login" || url === "/auth/register" || url === "/auth/logout";
+}
+
+function canceledAccountRequest(): CanceledError<unknown> {
+  return new CanceledError("Account session changed");
+}
+
+function accountMatchesBrowser(): boolean {
+  const storedToken = localStorage.getItem("synapse_token");
+  const loggedIn = localStorage.getItem("synapse_logged_in") === "true";
+  return account.active && account.token === storedToken && (!!storedToken || loggedIn);
+}
+
+api.interceptors.request.use((config: AccountRequestConfig) => {
+  config.baseURL = getApiUrl();
+  if (typeof window === "undefined") return config;
+
+  if (!isAuthEndpoint(config.url)) {
+    // Storage can change before another tab's storage event is delivered. Do
+    // not attach its new token to requests originating from the old account.
+    if (!accountMatchesBrowser()) {
+      throw canceledAccountRequest();
     }
-    return config;
-  },
-  (error) => Promise.reject(error),
-);
-
-// ─── Response Interceptor: 401 Handling ──────────────────────────────────────
+    if (account.token) config.headers.Authorization = `Bearer ${account.token}`;
+  }
+  const signal = getAccountSignal();
+  config.accountSignal = signal;
+  config.signal = config.signal ? AbortSignal.any([signal, config.signal as AbortSignal]) : signal;
+  return config;
+});
 
 api.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    const config = response.config as AccountRequestConfig;
+    if (
+      config.accountSignal?.aborted ||
+      (config.accountSignal && !isAuthEndpoint(config.url) && !accountMatchesBrowser())
+    ) {
+      throw canceledAccountRequest();
+    }
+    return response;
+  },
   (error: AxiosError) => {
-    if (error.response?.status === 401) {
-      // Token expired or invalid — clear auth state and redirect
-      if (typeof window !== "undefined") {
-        const currentPath = window.location.pathname;
-        // Don't redirect if already on auth pages
-        if (currentPath !== "/" && currentPath !== "/login" && currentPath !== "/register") {
-          localStorage.removeItem("synapse_token");
-          window.location.href = "/login";
-        }
-      }
+    const config = error.config as AccountRequestConfig | undefined;
+    if (
+      config?.accountSignal?.aborted ||
+      (config?.accountSignal && !isAuthEndpoint(config.url) && !accountMatchesBrowser())
+    ) {
+      return Promise.reject(canceledAccountRequest());
+    }
+    if (error.response?.status === 401 && !isAuthEndpoint(config?.url) && account.active) {
+      invalidSessionHandler?.();
     }
     return Promise.reject(error);
   },

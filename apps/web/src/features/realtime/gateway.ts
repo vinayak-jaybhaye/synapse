@@ -21,6 +21,7 @@ function getGatewayUrl(): string {
 }
 const RECONNECT_DELAY_MS = 3000;
 const MAX_RECONNECT_ATTEMPTS = 10;
+const INVALID_SESSION_CLOSE_CODE = 4001;
 
 /**
  * Real WebSocket gateway implementation.
@@ -43,7 +44,8 @@ export class WebSocketGateway {
   }
 
   connect(token: string): void {
-    if (this.ws?.readyState === WebSocket.OPEN) return;
+    if (this.token === token && (this.ws || this.reconnectTimer)) return;
+    this.disconnect();
     this.token = token;
     this.reconnectAttempts = 0;
     this.openConnection();
@@ -56,10 +58,12 @@ export class WebSocketGateway {
       this.reconnectTimer = null;
     }
     this.reconnectAttempts = MAX_RECONNECT_ATTEMPTS; // prevent auto-reconnect
-    this.ws?.close(1000, "user disconnect");
+    const previous = this.ws;
     this.ws = null;
-    this._state = "disconnected";
     this.token = null;
+    this.heartbeatIntervalMs = null;
+    this.setState("disconnected");
+    previous?.close(1000, "user disconnect");
   }
 
   onEvent(handler: GatewayEventHandler): () => void {
@@ -94,24 +98,37 @@ export class WebSocketGateway {
     this.ws = ws;
 
     ws.onopen = () => {
+      if (this.ws !== ws) return;
       console.log("[Gateway] WebSocket connected!");
       this.reconnectAttempts = 0;
       // We don't send IDENTIFY immediately. We wait for HELLO from server.
     };
 
     ws.onmessage = (ev) => {
+      if (this.ws !== ws) return;
       try {
         const msg = JSON.parse(ev.data) as GatewayEvent;
-        this.handleMessage(msg);
+        this.handleMessage(ws, msg);
       } catch {
         console.error("[Gateway] Failed to parse message", ev.data);
       }
     };
 
     ws.onclose = (ev) => {
+      if (this.ws !== ws) return;
       console.log("[Gateway] WebSocket closed", ev.code, ev.reason);
       this.ws = null;
       this.stopHeartbeat();
+      if (ev.code === INVALID_SESSION_CLOSE_CODE) {
+        this.disconnect();
+        this.eventHandlers.forEach((handler) =>
+          handler({
+            op: GatewayOps.INVALID_SESSION,
+            d: { confirmed: true },
+          }),
+        );
+        return;
+      }
       if (this._state !== "disconnected") {
         this.setState("reconnecting");
         this.scheduleReconnect();
@@ -119,12 +136,13 @@ export class WebSocketGateway {
     };
 
     ws.onerror = (err) => {
+      if (this.ws !== ws) return;
       console.error("[Gateway] WebSocket error", err);
       ws.close();
     };
   }
 
-  private handleMessage(msg: GatewayEvent) {
+  private handleMessage(ws: WebSocket, msg: GatewayEvent) {
     console.log("[Gateway Event]", msg);
     switch (msg.op) {
       case GatewayOps.HELLO: {
@@ -151,7 +169,7 @@ export class WebSocketGateway {
         });
 
         // If it's a READY event (often sent as a dispatch), mark connected
-        if ((msg.t as string) === "READY") {
+        if (this.ws === ws && (msg.t as string) === "READY") {
           this.setState("connected");
         }
         break;
@@ -162,13 +180,11 @@ export class WebSocketGateway {
         break;
 
       case GatewayOps.INVALID_SESSION: {
-        console.warn("[Gateway] Invalid session, clearing state and reconnecting");
+        // Older gateways use this opcode for both invalid credentials and
+        // storage failures. The HTTP API must confirm the session is invalid.
         this.stopHeartbeat();
-        // Must IDENTIFY again
-        this.sendRaw({
-          op: "IDENTIFY",
-          d: { token: this.token },
-        });
+        this.eventHandlers.forEach((handler) => handler({ ...msg, d: { confirmed: false } }));
+        ws.close();
         break;
       }
 
@@ -204,8 +220,10 @@ export class WebSocketGateway {
     }
     const delay = RECONNECT_DELAY_MS * Math.min(this.reconnectAttempts + 1, 5);
     this.reconnectAttempts++;
+    const token = this.token;
     this.reconnectTimer = setTimeout(() => {
-      if (this.token) this.openConnection();
+      this.reconnectTimer = null;
+      if (token && this.token === token && !this.ws) this.openConnection();
     }, delay);
   }
 

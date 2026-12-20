@@ -64,6 +64,20 @@ paths:
               schema:
                 $ref: '#/components/schemas/AuthResponse'
 
+  /auth/logout:
+    post:
+      summary: Revoke the current authenticated session and expire its cookie
+      description: An explicit bearer token identifies the session to revoke. A cookie for another session is preserved.
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Session revoked successfully
+        '401':
+          description: Invalid or expired session
+        '500':
+          description: Session validation or revocation failed
+
   /users/@me:
     get:
       summary: Retrieve current authenticated user profile

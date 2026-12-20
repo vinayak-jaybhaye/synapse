@@ -3,6 +3,8 @@
 import { useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useAuthStore } from "../../store/auth-store";
+import { getAccountSignal } from "../../lib/api";
+import { authApi } from "../../services/api/auth";
 import { gateway } from "./gateway";
 import { GatewayEvent, GatewayOps } from "./events";
 import { messagesKeys } from "../../services/query/useMessages";
@@ -40,17 +42,17 @@ export function useGateway() {
   const handlerRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
-    const effectiveToken =
-      token || (typeof window !== "undefined" ? localStorage.getItem("synapse_token") : null);
-    if (!isAuthenticated || !effectiveToken) {
+    if (!isAuthenticated || !token) {
       gateway.disconnect();
       return;
     }
 
-    gateway.connect(effectiveToken);
+    const signal = getAccountSignal();
+    gateway.connect(token);
 
     // Reset hydration state on connect/reconnect
     const unsubscribeState = gateway.onStateChange((state) => {
+      if (signal.aborted) return;
       if (state === "connected") {
         useGuildStore.getState().resetHydration();
       }
@@ -58,6 +60,16 @@ export function useGateway() {
 
     // Subscribe to gateway events and route them to query cache / voice store
     const unsubscribe = gateway.onEvent((event: GatewayEvent) => {
+      if (signal.aborted) return;
+      if (event.op === GatewayOps.INVALID_SESSION) {
+        if ((event.d as { confirmed?: boolean } | null)?.confirmed === true) {
+          useAuthStore.getState().expireSession();
+        } else {
+          // The HTTP interceptor clears the current account only on a confirmed 401.
+          void authApi.getMe().catch(() => {});
+        }
+        return;
+      }
       console.log("[Gateway Hook Received Event]", event);
       if (event.op !== GatewayOps.DISPATCH) return;
 
@@ -337,7 +349,7 @@ export function useGateway() {
           const blockedId = payload.blocked_id as string | undefined;
           if (blockedId) {
             import("../../store/block-store").then(({ useBlockStore }) => {
-              useBlockStore.getState().addBlockedUser(blockedId);
+              if (!signal.aborted) useBlockStore.getState().addBlockedUser(blockedId);
             });
           }
           break;
@@ -347,7 +359,7 @@ export function useGateway() {
           const blockedId = payload.blocked_id as string | undefined;
           if (blockedId) {
             import("../../store/block-store").then(({ useBlockStore }) => {
-              useBlockStore.getState().removeBlockedUser(blockedId);
+              if (!signal.aborted) useBlockStore.getState().removeBlockedUser(blockedId);
             });
           }
           break;

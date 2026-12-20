@@ -51,7 +51,7 @@ sequenceDiagram
 ### Token Extraction
 When a request hits a protected route, the `SessionMiddleware` attempts to extract the authentication token:
 1. It first checks for an `HttpOnly` cookie matching the `SESSION_COOKIE_NAME` configuration.
-2. If the cookie is not present, it falls back to checking the standard `Authorization: Bearer <token>` header.
+2. It accepts a standard `Authorization: Bearer <token>` header. If both credentials are present, they must match for ordinary protected routes. Conflicting credentials receive `409 Conflict`, which prevents requests from an older browser tab from operating against a different account's cookie.
 
 ### Session Validation (`internal/auth/session_service.go`)
 Once the token string is extracted, it is passed to the `auth.SessionService`. Note that Synapse uses **Opaque Tokens**, not JWTs.
@@ -63,6 +63,8 @@ Once the token string is extracted, it is passed to the `auth.SessionService`. N
    c.Set("session_id", session.ID)
    ```
 
+Invalid or expired sessions receive `401 Unauthorized`. Failure to read a session or device from PostgreSQL receives `500 Internal Server Error` so clients can distinguish a storage failure from an invalid credential.
+
 ### Downstream Usage
 Handlers downstream can safely extract the `user_id` knowing it has been cryptographically validated:
 ```go
@@ -72,5 +74,9 @@ This ID is then passed directly into the Service layer (e.g., `service.SendMessa
 
 ## Session Lifecycle
 - **Creation**: The `auth.Handler.Login` method generates a 32-byte cryptographically secure random token (`crypto/rand`), stores its `SHA256` hash in PostgreSQL, and attaches the raw token as an `HttpOnly` cookie.
-- **Revocation**: The `/auth/logout` endpoint performs a soft-revoke by executing an `UPDATE sessions SET revoked_at = NOW()`, instantly invalidating the token.
+- **Revocation**: `POST /auth/logout` revokes the session ID validated by its logout middleware. An explicit bearer token selects the session even if another tab has since replaced the cookie. A matching cookie is expired after successful revocation. A different account's cookie is preserved, and database failures are reported to the client.
 - **Cleanup**: A background goroutine in `main.go` periodically sweeps the `sessions` table, permanently deleting records that have been expired for over 30 days.
+
+### Browser logout
+
+The browser immediately closes its account request scope, disconnects the gateway and LiveKit room, and clears account-specific state. React Query uses a separate client for each authentication lifecycle and clears the previous cache when that lifecycle ends. The logout request uses the captured session token. Browsers supporting Web Locks serialize login, registration and logout across tabs so cookie-changing responses cannot overlap. After the server response, the browser navigates to a fresh document. If revocation fails, the browser remains signed out locally and displays that the server session revocation could not be confirmed. Other tabs observe changes to the shared session markers and clear their account state before reloading.

@@ -11,6 +11,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { GUILDS_QUERY_KEY } from "../../../services/query/useGuilds";
 import { mediaApi } from "../../../services/api/media";
 import { getMediaUrl } from "../../../lib/media";
+import { getAccountSignal } from "../../../lib/api";
 
 interface OverviewTabProps {
   activeGuild: Guild;
@@ -31,9 +32,11 @@ export default function OverviewTab({ activeGuild }: OverviewTabProps) {
   });
 
   const handleDiscard = async () => {
+    const signal = getAccountSignal();
     if (data.iconUploadId) {
       await mediaApi.cancelUpload(data.iconUploadId).catch(console.error);
     }
+    if (signal.aborted) return;
     if (data.bannerUploadId) {
       await mediaApi.cancelUpload(data.bannerUploadId).catch(console.error);
     }
@@ -53,7 +56,9 @@ export default function OverviewTab({ activeGuild }: OverviewTabProps) {
   // Cleanup only on unmount — cancel any unsaved pending uploads
   React.useEffect(() => {
     const saved = savedUploadIdsRef.current;
+    const signal = getAccountSignal();
     return () => {
+      if (signal.aborted) return;
       const iconId = iconUploadIdRef.current;
       const bannerId = bannerUploadIdRef.current;
       if (iconId && !saved.has(iconId)) {

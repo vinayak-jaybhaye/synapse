@@ -7,11 +7,17 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"time"
 )
 
+var ErrInvalidSession = errors.New("invalid session")
+
 // ValidateSession validates the client's token when they connect to the gateway.
 func ValidateSession(ctx context.Context, db *sql.DB, token string) (int64, error) {
+	if token == "" {
+		return 0, ErrInvalidSession
+	}
 	// 1. Hash the incoming token
 	// Session tokens are stored in the database as SHA-256 hashes for security.
 	// We hash the incoming token so we can query the matching database record.
@@ -33,20 +39,20 @@ func ValidateSession(ctx context.Context, db *sql.DB, token string) (int64, erro
 	err := db.QueryRowContext(ctx, query, tokenHash).Scan(&userID, &expiresAt, &revokedAt, &deviceStatus)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return 0, errors.New("session not found")
+			return 0, fmt.Errorf("%w: session not found", ErrInvalidSession)
 		}
 		return 0, err
 	}
 
 	// 3. Validation checks
 	if revokedAt != nil {
-		return 0, errors.New("session revoked")
+		return 0, fmt.Errorf("%w: session revoked", ErrInvalidSession)
 	}
 	if time.Now().After(expiresAt) {
-		return 0, errors.New("session expired")
+		return 0, fmt.Errorf("%w: session expired", ErrInvalidSession)
 	}
 	if deviceStatus == "REVOKED" {
-		return 0, errors.New("device revoked")
+		return 0, fmt.Errorf("%w: device revoked", ErrInvalidSession)
 	}
 
 	// 4. Update session and device activity timestamps in the database

@@ -24,6 +24,7 @@ import { useChannelStore } from "../../store/channel-store";
 import { useVoiceStore, VoiceParticipant } from "./voiceStore";
 import { useUIStore } from "../../store/ui-store";
 import { joinVoiceChannel, leaveVoiceChannel } from "../../services/api/voice";
+import { getAccountSignal } from "../../lib/api";
 
 // ─── Room Options ──────────────────────────────────────────────────────────────
 const roomOptions: RoomOptions = {
@@ -45,83 +46,82 @@ export function useVoice() {
   const activeChannelIdRef = useRef<string | null>(null);
 
   // Helper to sync local/remote participant flags to Zustand store
-  const syncParticipantState = useCallback(
-    (participant: Participant) => {
-      const userId = participant.identity;
-      const self_mute = !participant.isMicrophoneEnabled;
-      const video = participant.isCameraEnabled;
-      const screen_share = participant.isScreenShareEnabled;
+  const syncParticipantState = useCallback((participant: Participant, room: Room) => {
+    const store = useVoiceStore.getState();
+    if (store.room !== room) return;
+    const userId = participant.identity;
+    const self_mute = !participant.isMicrophoneEnabled;
+    const video = participant.isCameraEnabled;
+    const screen_share = participant.isScreenShareEnabled;
 
-      const existing = useVoiceStore.getState().participants.get(userId);
-      let self_deaf = existing?.self_deaf ?? false;
-      let server_mute = existing?.server_mute ?? false;
-      let server_deaf = existing?.server_deaf ?? false;
+    const existing = store.participants.get(userId);
+    let self_deaf = existing?.self_deaf ?? false;
+    let server_mute = existing?.server_mute ?? false;
+    let server_deaf = existing?.server_deaf ?? false;
 
-      if (participant.metadata) {
-        try {
-          const data = JSON.parse(participant.metadata);
-          if (typeof data.self_deaf === "boolean") self_deaf = data.self_deaf;
-          if (typeof data.server_mute === "boolean") server_mute = data.server_mute;
-          if (typeof data.server_deaf === "boolean") server_deaf = data.server_deaf;
-        } catch {}
+    if (participant.metadata) {
+      try {
+        const data = JSON.parse(participant.metadata);
+        if (typeof data.self_deaf === "boolean") self_deaf = data.self_deaf;
+        if (typeof data.server_mute === "boolean") server_mute = data.server_mute;
+        if (typeof data.server_deaf === "boolean") server_deaf = data.server_deaf;
+      } catch {}
+    }
+
+    // Extract tracks dynamically to ensure they are synchronized under all race conditions
+    let videoTrack: RemoteVideoTrack | LocalVideoTrack | undefined = undefined;
+    let screenShareTrack: RemoteVideoTrack | LocalVideoTrack | undefined = undefined;
+    let audioTrack: RemoteAudioTrack | LocalAudioTrack | undefined = undefined;
+    let screenShareAudioTrack: RemoteAudioTrack | LocalAudioTrack | undefined = undefined;
+
+    participant.videoTrackPublications.forEach((pub) => {
+      if (pub.track) {
+        if (pub.source === Track.Source.ScreenShare) {
+          screenShareTrack = pub.track as RemoteVideoTrack | LocalVideoTrack;
+        } else {
+          videoTrack = pub.track as RemoteVideoTrack | LocalVideoTrack;
+        }
       }
+    });
 
-      // Extract tracks dynamically to ensure they are synchronized under all race conditions
-      let videoTrack: RemoteVideoTrack | LocalVideoTrack | undefined = undefined;
-      let screenShareTrack: RemoteVideoTrack | LocalVideoTrack | undefined = undefined;
-      let audioTrack: RemoteAudioTrack | LocalAudioTrack | undefined = undefined;
-      let screenShareAudioTrack: RemoteAudioTrack | LocalAudioTrack | undefined = undefined;
-
-      participant.videoTrackPublications.forEach((pub) => {
-        if (pub.track) {
-          if (pub.source === Track.Source.ScreenShare) {
-            screenShareTrack = pub.track as RemoteVideoTrack | LocalVideoTrack;
-          } else {
-            videoTrack = pub.track as RemoteVideoTrack | LocalVideoTrack;
-          }
+    participant.audioTrackPublications.forEach((pub) => {
+      if (pub.track) {
+        if (pub.source === Track.Source.ScreenShareAudio) {
+          screenShareAudioTrack = pub.track as RemoteAudioTrack | LocalAudioTrack;
+        } else {
+          audioTrack = pub.track as RemoteAudioTrack | LocalAudioTrack;
         }
-      });
+      }
+    });
 
-      participant.audioTrackPublications.forEach((pub) => {
-        if (pub.track) {
-          if (pub.source === Track.Source.ScreenShareAudio) {
-            screenShareAudioTrack = pub.track as RemoteAudioTrack | LocalAudioTrack;
-          } else {
-            audioTrack = pub.track as RemoteAudioTrack | LocalAudioTrack;
-          }
-        }
-      });
+    store.setParticipant(userId, {
+      self_mute,
+      self_deaf,
+      server_mute,
+      server_deaf,
+      video,
+      screen_share,
+      videoTrack,
+      screenShareTrack,
+      audioTrack,
+      screenShareAudioTrack,
+    });
 
-      store.setParticipant(userId, {
+    if (participant instanceof LocalParticipant) {
+      store.setSelfState({
+        user_id: userId,
+        channel_id: store.activeChannelId ?? "",
+        guild_id: store.activeGuildId ?? "",
         self_mute,
         self_deaf,
         server_mute,
         server_deaf,
         video,
         screen_share,
-        videoTrack,
-        screenShareTrack,
-        audioTrack,
-        screenShareAudioTrack,
+        joined_at: new Date().toISOString(),
       });
-
-      if (participant instanceof LocalParticipant) {
-        store.setSelfState({
-          user_id: userId,
-          channel_id: store.activeChannelId ?? "",
-          guild_id: store.activeGuildId ?? "",
-          self_mute,
-          self_deaf,
-          server_mute,
-          server_deaf,
-          video,
-          screen_share,
-          joined_at: new Date().toISOString(),
-        });
-      }
-    },
-    [store],
-  );
+    }
+  }, []);
 
   // ── Leave ───────────────────────────────────────────────────────────────────
   const leaveVoice = useCallback(async () => {
@@ -146,11 +146,15 @@ export function useVoice() {
   // ── Attach LiveKit Listeners ─────────────────────────────────────────────────
   const attachRoomListeners = useCallback(
     (room: Room, channelId: string, guildId: string) => {
+      const signal = getAccountSignal();
+      const isCurrentRoom = () => !signal.aborted && useVoiceStore.getState().room === room;
       room
         .on(RoomEvent.ConnectionStateChanged, (state: ConnectionState) => {
+          if (!isCurrentRoom()) return;
           store.setConnectionState(state);
         })
         .on(RoomEvent.ParticipantConnected, (participant: RemoteParticipant) => {
+          if (!isCurrentRoom()) return;
           const userId = participant.identity;
           store.setParticipant(userId, {
             user_id: userId,
@@ -159,12 +163,14 @@ export function useVoice() {
             username: participant.name ?? userId,
             speaking: false,
           });
-          syncParticipantState(participant);
+          syncParticipantState(participant, room);
         })
         .on(RoomEvent.ParticipantDisconnected, (participant: RemoteParticipant) => {
+          if (!isCurrentRoom()) return;
           store.removeParticipant(participant.identity);
         })
         .on(RoomEvent.ActiveSpeakersChanged, (speakers: Participant[]) => {
+          if (!isCurrentRoom()) return;
           const speakingIds = new Set(speakers.map((s) => s.identity));
           store.participants.forEach((_, userId) => {
             store.setSpeaking(userId, speakingIds.has(userId));
@@ -175,6 +181,7 @@ export function useVoice() {
         .on(
           RoomEvent.TrackSubscribed,
           (track: RemoteTrack, _pub: RemoteTrackPublication, participant: RemoteParticipant) => {
+            if (!isCurrentRoom()) return;
             const userId = participant.identity;
             if (track.kind === Track.Kind.Audio) {
               const latestState = useVoiceStore.getState();
@@ -208,12 +215,13 @@ export function useVoice() {
                 });
               }
             }
-            syncParticipantState(participant);
+            syncParticipantState(participant, room);
           },
         )
         .on(
           RoomEvent.TrackUnsubscribed,
           (track: RemoteTrack, _pub: RemoteTrackPublication, participant: RemoteParticipant) => {
+            if (!isCurrentRoom()) return;
             const userId = participant.identity;
             if (track.kind === Track.Kind.Audio) {
               if (track.source === Track.Source.ScreenShareAudio) {
@@ -228,10 +236,11 @@ export function useVoice() {
                 store.setParticipant(userId, { videoTrack: undefined });
               }
             }
-            syncParticipantState(participant);
+            syncParticipantState(participant, room);
           },
         )
         .on(RoomEvent.LocalTrackPublished, (pub: LocalTrackPublication) => {
+          if (!isCurrentRoom()) return;
           const local = room.localParticipant;
           const track = pub.track;
           if (!track) return;
@@ -251,9 +260,10 @@ export function useVoice() {
             }
           }
           store.setParticipant(local.identity, update);
-          syncParticipantState(local);
+          syncParticipantState(local, room);
         })
         .on(RoomEvent.LocalTrackUnpublished, (pub: LocalTrackPublication) => {
+          if (!isCurrentRoom()) return;
           const local = room.localParticipant;
           const update: Partial<VoiceParticipant> = {};
           if (pub.kind === Track.Kind.Audio) {
@@ -266,21 +276,25 @@ export function useVoice() {
             }
           }
           store.setParticipant(local.identity, update);
-          syncParticipantState(local);
+          syncParticipantState(local, room);
         })
         .on(RoomEvent.TrackMuted, (_pub: TrackPublication, participant: Participant) => {
-          syncParticipantState(participant);
+          if (!isCurrentRoom()) return;
+          syncParticipantState(participant, room);
         })
         .on(RoomEvent.TrackUnmuted, (_pub: TrackPublication, participant: Participant) => {
-          syncParticipantState(participant);
+          if (!isCurrentRoom()) return;
+          syncParticipantState(participant, room);
         })
         .on(
           RoomEvent.ParticipantMetadataChanged,
           (_prev: string | undefined, participant: Participant) => {
-            syncParticipantState(participant);
+            if (!isCurrentRoom()) return;
+            syncParticipantState(participant, room);
           },
         )
         .on(RoomEvent.Disconnected, (reason?: DisconnectReason) => {
+          if (!isCurrentRoom()) return;
           store.setConnectionState(ConnectionState.Disconnected);
           if (reason === DisconnectReason.PARTICIPANT_REMOVED) {
             console.warn("[Voice] Ejected from the voice channel by a moderator.");
@@ -297,12 +311,15 @@ export function useVoice() {
   // ── Join ────────────────────────────────────────────────────────────────────
   const joinVoice = useCallback(
     async (guildId: string, channelId: string) => {
+      const signal = getAccountSignal();
       if (store.room) {
         await leaveVoice();
       }
+      if (signal.aborted) return;
 
       // 1. Obtain LiveKit token from backend
       const { livekit_url, token } = await joinVoiceChannel(channelId);
+      if (signal.aborted) return;
 
       // 2. Create room
       const room = new Room(roomOptions);
@@ -314,10 +331,22 @@ export function useVoice() {
       attachRoomListeners(room, channelId, guildId);
 
       // 4. Connect
-      await room.connect(livekit_url, token);
+      try {
+        await room.connect(livekit_url, token);
+      } catch (error) {
+        if (signal.aborted) {
+          await room.disconnect().catch(() => {});
+          return;
+        }
+        throw error;
+      }
+      if (signal.aborted || useVoiceStore.getState().room !== room) {
+        await room.disconnect().catch(() => {});
+        return;
+      }
 
       // 5. Initial local participant sync
-      syncParticipantState(room.localParticipant);
+      syncParticipantState(room.localParticipant, room);
     },
     [store, syncParticipantState, leaveVoice, attachRoomListeners],
   );
@@ -353,7 +382,7 @@ export function useVoice() {
       console.error("[Voice] Failed to toggle microphone:", err);
       useUIStore.getState().showToast("Failed to access microphone.", "error");
     } finally {
-      syncParticipantState(room.localParticipant);
+      syncParticipantState(room.localParticipant, room);
     }
   }, [store, syncParticipantState]);
 
@@ -383,7 +412,7 @@ export function useVoice() {
     } catch (err) {
       console.error("[Voice] Failed to update deafen metadata:", err);
     } finally {
-      syncParticipantState(room.localParticipant);
+      syncParticipantState(room.localParticipant, room);
     }
   }, [store, syncParticipantState]);
 
@@ -412,7 +441,7 @@ export function useVoice() {
       console.error("[Voice] Failed to toggle camera:", err);
       useUIStore.getState().showToast("Failed to access camera.", "error");
     } finally {
-      syncParticipantState(room.localParticipant);
+      syncParticipantState(room.localParticipant, room);
     }
   }, [store, syncParticipantState]);
 
@@ -441,7 +470,7 @@ export function useVoice() {
       console.error("[Voice] Failed to toggle screen share:", err);
       useUIStore.getState().showToast("Failed to toggle screen share.", "error");
     } finally {
-      syncParticipantState(room.localParticipant);
+      syncParticipantState(room.localParticipant, room);
     }
   }, [store, syncParticipantState]);
 

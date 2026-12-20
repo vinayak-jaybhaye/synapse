@@ -1,6 +1,8 @@
 package middleware
 
 import (
+	stderrors "errors"
+	"log/slog"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -9,6 +11,16 @@ import (
 )
 
 func SessionMiddleware(sessionSvc auth.SessionService, cookieName string) gin.HandlerFunc {
+	return sessionMiddleware(sessionSvc, cookieName, false)
+}
+
+// LogoutSessionMiddleware lets a browser revoke its explicitly captured bearer
+// session even if another tab has replaced the cookie in the meantime.
+func LogoutSessionMiddleware(sessionSvc auth.SessionService, cookieName string) gin.HandlerFunc {
+	return sessionMiddleware(sessionSvc, cookieName, true)
+}
+
+func sessionMiddleware(sessionSvc auth.SessionService, cookieName string, logout bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var tokenStr string
 
@@ -18,15 +30,16 @@ func SessionMiddleware(sessionSvc auth.SessionService, cookieName string) gin.Ha
 			tokenStr = cookieVal
 		}
 
-		// 2. Fall back to Authorization header
-		if tokenStr == "" {
-			authHeader := c.GetHeader("Authorization")
-			if authHeader != "" {
-				parts := strings.Split(authHeader, " ")
-				if len(parts) == 2 && parts[0] == "Bearer" {
-					tokenStr = parts[1]
-				}
+		// 2. Accept bearer-only requests, but reject conflicting credentials.
+		// A different tab may have switched accounts and replaced the cookie.
+		parts := strings.Fields(c.GetHeader("Authorization"))
+		if len(parts) == 2 && strings.EqualFold(parts[0], "Bearer") {
+			if tokenStr != "" && tokenStr != parts[1] && !logout {
+				errors.HandleError(c, errors.NewConflict("Session credentials do not match"))
+				c.Abort()
+				return
 			}
+			tokenStr = parts[1]
 		}
 
 		if tokenStr == "" {
@@ -37,7 +50,13 @@ func SessionMiddleware(sessionSvc auth.SessionService, cookieName string) gin.Ha
 
 		session, err := sessionSvc.ValidateSessionToken(c.Request.Context(), tokenStr)
 		if err != nil {
-			errors.HandleError(c, errors.NewUnauthorized("Invalid or expired session"))
+			var invalid *auth.InvalidSessionError
+			if stderrors.As(err, &invalid) {
+				errors.HandleError(c, errors.NewUnauthorized("Invalid or expired session"))
+			} else {
+				slog.Error("failed to validate session", "err", err)
+				errors.HandleError(c, errors.NewInternal("Unable to verify session"))
+			}
 			c.Abort()
 			return
 		}
@@ -46,6 +65,9 @@ func SessionMiddleware(sessionSvc auth.SessionService, cookieName string) gin.Ha
 		c.Set("user_id", session.UserID)
 		c.Set("session_id", session.ID)
 		c.Set("device_id", session.DeviceID)
+		if logout {
+			c.Set("clear_session_cookie", cookieVal != "" && cookieVal == tokenStr)
+		}
 
 		c.Next()
 	}

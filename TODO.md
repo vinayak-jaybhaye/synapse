@@ -8,7 +8,7 @@ Work through the phases in order of priority. Each phase has independently actio
 - [x] Use a shared Go permission engine across the API and gateway for permission definitions, role aggregation, owner and administrator privileges, and channel override precedence.
 - [x] Recalculate or remove gateway subscriptions whenever channel overrides, roles, roles assigned to members, membership or channels change. Publish role mutations transactionally and reconcile authorized subscriptions on every gateway instance.
 - [x] Enforce channel authorization for inbound typing and other real-time events.
-- [ ] Make frontend logout revoke the server-side session and clear sensitive React Query and Zustand state.
+- [x] Make frontend logout revoke the server-side session and clear sensitive React Query and Zustand state.
 - [ ] Invalidate existing WebSocket connections when their session or device expires or is revoked. Reject repeated identification on an established connection.
 - [ ] Move browser authentication to secure HTTP-only cookies where practical. Restrict WebSocket origins and remove query-string session tokens. Add CSRF protection where needed.
 - [ ] Remove session tokens, login responses and private message payloads from production logs.
