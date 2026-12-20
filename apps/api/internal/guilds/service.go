@@ -228,18 +228,11 @@ func (s *service) GenerateBannerUploadURL(ctx context.Context, guildID, userID i
 }
 
 func (s *service) UpdateGuild(ctx context.Context, guildID, userID int64, req *UpdateGuildRequest) (*Guild, error) {
-	rlist, err := s.roleRepo.GetMemberRoles(ctx, guildID, userID)
+	allowed, err := s.checkPermissions(ctx, guildID, userID, permissions.MANAGE_GUILD)
 	if err != nil {
 		return nil, err
 	}
-
-	combined := roles.ResolveMemberPermissions(rlist)
-	ownerID, err := s.roleRepo.GetGuildOwner(ctx, guildID)
-	if err != nil {
-		return nil, err
-	}
-
-	if ownerID != userID && !permissions.HasPermission(combined, permissions.MANAGE_GUILD) {
+	if !allowed {
 		return nil, errors.NewForbidden("insufficient permissions to manage guild")
 	}
 
@@ -268,49 +261,60 @@ func (s *service) UpdateGuild(ctx context.Context, guildID, userID int64, req *U
 	}
 
 	var keysToDelete []string
+	var usedUploads []*media.PendingUpload
 
 	if req.RemoveIcon != nil && *req.RemoveIcon {
-		if g.IconKey != nil && *g.IconKey != "" {
+		if g.IconKey != nil && media.ObjectKeyMatchesScope(media.CategoryGuildIcon, guildID, *g.IconKey) {
 			keysToDelete = append(keysToDelete, *g.IconKey)
 		}
 		g.IconKey = nil
 	} else if req.IconUploadID != nil {
-		if g.IconKey != nil && *g.IconKey != "" {
-			keysToDelete = append(keysToDelete, *g.IconKey)
-		}
-		upload, err := s.mediaService.MarkUploadComplete(ctx, *req.IconUploadID, userID)
+		upload, err := s.mediaService.MarkScopedUploadComplete(ctx, *req.IconUploadID, userID, media.CategoryGuildIcon, guildID)
 		if err != nil {
 			return nil, err
 		}
+		if g.IconKey != nil && media.ObjectKeyMatchesScope(media.CategoryGuildIcon, guildID, *g.IconKey) && *g.IconKey != upload.ObjectKey {
+			keysToDelete = append(keysToDelete, *g.IconKey)
+		}
 		g.IconKey = &upload.ObjectKey
+		usedUploads = append(usedUploads, upload)
 	}
 
 	if req.RemoveBanner != nil && *req.RemoveBanner {
-		if g.BannerKey != nil && *g.BannerKey != "" {
+		if g.BannerKey != nil && media.ObjectKeyMatchesScope(media.CategoryBanner, guildID, *g.BannerKey) {
 			keysToDelete = append(keysToDelete, *g.BannerKey)
 		}
 		g.BannerKey = nil
 	} else if req.BannerUploadID != nil {
-		if g.BannerKey != nil && *g.BannerKey != "" {
-			keysToDelete = append(keysToDelete, *g.BannerKey)
-		}
-		upload, err := s.mediaService.MarkUploadComplete(ctx, *req.BannerUploadID, userID)
+		upload, err := s.mediaService.MarkScopedUploadComplete(ctx, *req.BannerUploadID, userID, media.CategoryBanner, guildID)
 		if err != nil {
 			return nil, err
 		}
+		if g.BannerKey != nil && media.ObjectKeyMatchesScope(media.CategoryBanner, guildID, *g.BannerKey) && *g.BannerKey != upload.ObjectKey {
+			keysToDelete = append(keysToDelete, *g.BannerKey)
+		}
 		g.BannerKey = &upload.ObjectKey
+		usedUploads = append(usedUploads, upload)
 	}
 
-	payload, _ := json.Marshal(g)
 	event := &OutboxEvent{
 		AggregateType: "guild",
 		AggregateID:   guildID,
 		EventType:     events.GuildUpdate,
-		Payload:       payload,
 		PartitionKey:  int16(guildID % 16),
 	}
 
-	err = s.repo.UpdateGuild(ctx, g, event)
+	if len(usedUploads) > 0 {
+		// Verification performs remote storage calls. Recheck current permission before saving.
+		allowed, err := s.checkPermissions(ctx, guildID, userID, permissions.MANAGE_GUILD)
+		if err != nil {
+			return nil, err
+		}
+		if !allowed {
+			return nil, errors.NewForbidden("insufficient permissions to manage guild")
+		}
+	}
+	err = s.repo.UpdateGuild(ctx, g, userID, usedUploads, event)
 	if err != nil {
 		return nil, err
 	}
@@ -331,14 +335,6 @@ func (s *service) UpdateGuild(ctx context.Context, guildID, userID int64, req *U
 				Changes(changes).
 				Log(ctx)
 		}
-	}
-
-	// Clean up pending upload records as they are successfully saved/consumed
-	if req.IconUploadID != nil {
-		_ = s.mediaService.DeletePendingUpload(ctx, *req.IconUploadID)
-	}
-	if req.BannerUploadID != nil {
-		_ = s.mediaService.DeletePendingUpload(ctx, *req.BannerUploadID)
 	}
 
 	// Async/best-effort clean up of old files in storage

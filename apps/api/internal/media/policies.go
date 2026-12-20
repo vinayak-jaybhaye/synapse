@@ -1,5 +1,10 @@
 package media
 
+import (
+	"fmt"
+	"regexp"
+)
+
 type CategoryPolicy struct {
 	Prefix       string
 	MaxSize      int64 // in bytes
@@ -63,3 +68,26 @@ var Policies = map[string]CategoryPolicy{
 		AllowedMimes: allMediaMimes,
 	},
 }
+
+// ObjectKeyPattern matches the server-generated key for a category and entity.
+// Older uploads may have unusual extensions. The UUID and single path component
+// keep those keys readable while excluding path separators and control characters.
+func ObjectKeyPattern(category string, entityID int64) string {
+	policy, ok := Policies[category]
+	if !ok || entityID <= 0 {
+		return ""
+	}
+	return "^" + regexp.QuoteMeta(fmt.Sprintf(policy.Prefix, entityID)) +
+		`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[^/\\[:cntrl:]]*$`
+}
+
+func ObjectKeyMatchesScope(category string, entityID int64, key string) bool {
+	pattern := ObjectKeyPattern(category, entityID)
+	if pattern == "" {
+		return false
+	}
+	matched, err := regexp.MatchString(pattern, key)
+	return err == nil && matched
+}
+
+var safeExtension = regexp.MustCompile(`^([.][A-Za-z0-9]{1,16})?$`)

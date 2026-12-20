@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 
+	apierrors "github.com/synapse/api/internal/errors"
+	"github.com/synapse/api/internal/media"
 	"github.com/synapse/api/internal/snowflake"
 )
 
@@ -14,7 +16,7 @@ type Repository interface {
 	GetByID(ctx context.Context, id int64) (*User, error)
 	GetByEmail(ctx context.Context, email string) (*User, error)
 	Create(ctx context.Context, user *User) error
-	UpdateUser(ctx context.Context, u *User) error
+	UpdateUser(ctx context.Context, u *User, uploads []*media.PendingUpload) error
 	ListGuilds(ctx context.Context, userID int64) ([]UserGuildDTO, error)
 	ListDMs(ctx context.Context, userID int64) ([]DMChannelResponse, error)
 	CreateOrGetDM(ctx context.Context, creatorID, recipientID int64) (int64, error)
@@ -256,10 +258,26 @@ func (r *pgRepository) GetUserProfile(ctx context.Context, requesterID, targetID
 	return &profile, nil
 }
 
-func (r *pgRepository) UpdateUser(ctx context.Context, u *User) error {
-	query := `UPDATE users SET display_name = $1, bio = $2, avatar_key = $3, banner_key = $4, updated_at = NOW() WHERE id = $5`
-	_, err := r.db.ExecContext(ctx, query, u.DisplayName, u.Bio, u.AvatarKey, u.BannerKey, u.ID)
-	return err
+func (r *pgRepository) UpdateUser(ctx context.Context, u *User, uploads []*media.PendingUpload) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	query := `UPDATE users SET display_name=$1,bio=$2,avatar_key=$3,banner_key=$4,
+  updated_at=GREATEST(clock_timestamp(),updated_at+interval '1 microsecond')
+  WHERE id=$5 AND updated_at=$6 RETURNING updated_at`
+	err = tx.QueryRowContext(ctx, query, u.DisplayName, u.Bio, u.AvatarKey, u.BannerKey, u.ID, u.UpdatedAt).Scan(&u.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return apierrors.NewConflict("profile changed while editing")
+	}
+	if err != nil {
+		return err
+	}
+	if err = media.ConsumeVerifiedUploads(ctx, tx, u.ID, u.ID, uploads); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (r *pgRepository) SearchUsers(ctx context.Context, query string, limit int) ([]UserSummary, error) {

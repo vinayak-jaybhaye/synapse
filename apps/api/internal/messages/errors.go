@@ -12,6 +12,5 @@ var (
 	// ErrReplyTargetNotFound represents an error when the reply target message does not exist.
 	ErrReplyTargetNotFound = errors.NewNotFound("reply target message not found")
 
-	// ErrReplyTargetMismatch represents an error when the reply target message is in another channel.
-	ErrReplyTargetMismatch = errors.NewBadRequest("reply target message does not belong to the same channel")
+	ErrInvalidAttachmentUpload = errors.NewBadRequest("one or more attachment uploads are unavailable or invalid for this channel")
 )

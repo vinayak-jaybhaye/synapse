@@ -182,50 +182,45 @@ func (s *service) UpdateProfile(ctx context.Context, userID int64, req *UpdateUs
 	}
 
 	var keysToDelete []string
+	var usedUploads []*media.PendingUpload
 
 	if req.RemoveAvatar != nil && *req.RemoveAvatar {
-		if u.AvatarKey != nil && *u.AvatarKey != "" {
+		if u.AvatarKey != nil && media.ObjectKeyMatchesScope(media.CategoryAvatar, userID, *u.AvatarKey) {
 			keysToDelete = append(keysToDelete, *u.AvatarKey)
 		}
 		u.AvatarKey = nil
 	} else if req.AvatarUploadID != nil {
-		if u.AvatarKey != nil && *u.AvatarKey != "" {
-			keysToDelete = append(keysToDelete, *u.AvatarKey)
-		}
-		upload, err := s.mediaService.MarkUploadComplete(ctx, *req.AvatarUploadID, userID)
+		upload, err := s.mediaService.MarkScopedUploadComplete(ctx, *req.AvatarUploadID, userID, media.CategoryAvatar, userID)
 		if err != nil {
 			return nil, err
 		}
+		if u.AvatarKey != nil && media.ObjectKeyMatchesScope(media.CategoryAvatar, userID, *u.AvatarKey) && *u.AvatarKey != upload.ObjectKey {
+			keysToDelete = append(keysToDelete, *u.AvatarKey)
+		}
 		u.AvatarKey = &upload.ObjectKey
+		usedUploads = append(usedUploads, upload)
 	}
 
 	if req.RemoveBanner != nil && *req.RemoveBanner {
-		if u.BannerKey != nil && *u.BannerKey != "" {
+		if u.BannerKey != nil && media.ObjectKeyMatchesScope(media.CategoryBanner, userID, *u.BannerKey) {
 			keysToDelete = append(keysToDelete, *u.BannerKey)
 		}
 		u.BannerKey = nil
 	} else if req.BannerUploadID != nil {
-		if u.BannerKey != nil && *u.BannerKey != "" {
-			keysToDelete = append(keysToDelete, *u.BannerKey)
-		}
-		upload, err := s.mediaService.MarkUploadComplete(ctx, *req.BannerUploadID, userID)
+		upload, err := s.mediaService.MarkScopedUploadComplete(ctx, *req.BannerUploadID, userID, media.CategoryBanner, userID)
 		if err != nil {
 			return nil, err
 		}
+		if u.BannerKey != nil && media.ObjectKeyMatchesScope(media.CategoryBanner, userID, *u.BannerKey) && *u.BannerKey != upload.ObjectKey {
+			keysToDelete = append(keysToDelete, *u.BannerKey)
+		}
 		u.BannerKey = &upload.ObjectKey
+		usedUploads = append(usedUploads, upload)
 	}
 
-	err = s.repo.UpdateUser(ctx, u)
+	err = s.repo.UpdateUser(ctx, u, usedUploads)
 	if err != nil {
 		return nil, err
-	}
-
-	// Clean up pending upload records as they are successfully saved/consumed
-	if req.AvatarUploadID != nil {
-		_ = s.mediaService.DeletePendingUpload(ctx, *req.AvatarUploadID)
-	}
-	if req.BannerUploadID != nil {
-		_ = s.mediaService.DeletePendingUpload(ctx, *req.BannerUploadID)
 	}
 
 	// Async/best-effort clean up of old files in storage

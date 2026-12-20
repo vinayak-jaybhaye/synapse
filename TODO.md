@@ -13,8 +13,8 @@ Work through the phases in order of priority. Each phase has independently actio
 - [x] Move browser authentication to secure HTTP-only cookies where practical. Restrict WebSocket origins and remove query-string session tokens. Add CSRF protection where needed.
 - [x] Remove session tokens, login responses and private message payloads from production logs.
 - [x] Add access checks to voice participant listing, voice joins and moderation operations. Verify channel type and visibility before granting LiveKit access.
-- [ ] Validate message and attachment authorization, including `VIEW_CHANNEL`, `ATTACH_FILES`, upload ownership, category, channel scope and expiry.
-- [ ] Verify uploaded objects in S3 before marking uploads complete. Enforce actual file sizes and content types and handle expired or missing objects.
+- [x] Validate message and attachment authorization, including `VIEW_CHANNEL`, `ATTACH_FILES`, upload ownership, category, channel scope and expiry.
+- [x] Verify uploaded objects in S3 before marking uploads complete. Enforce actual file sizes and content types and handle expired or missing objects.
 - [ ] Add rate limits and request-size limits for authentication, messaging, invites, typing events, user search and media uploads.
 - [ ] Review development credentials in `.env.example`, remove real-looking secrets, and rotate any exposed credentials that are still valid.
 - [ ] Add authorization regression tests for private channels, blocked users, role changes, session revocation and non-member access.
@@ -35,6 +35,9 @@ Work through the phases in order of priority. Each phase has independently actio
 - [ ] Persist channel read state, prevent read positions from moving backward during concurrent device updates, and restore unread state after Redis loss.
 - [ ] Make invite expiry, usage limits and membership insertion atomic under concurrent joins.
 - [ ] Reconcile voice presence with LiveKit when webhooks are delayed, duplicated or missed. Clean up stale presence and voice records.
+- [x] Make profile and guild media assignment atomic with pending-upload consumption.
+- [ ] Persist and retry deletion of replaced profile and guild media objects.
+- [ ] Configure S3 lifecycle expiration for the private `pending-uploads/` prefix to reclaim late uploads after database cleanup.
 - [ ] Review audit log durability and ensure important moderation actions have a reliable audit trail.
 
 ## P1 — Messaging experience

@@ -14,23 +14,28 @@ import (
 
 // mockMessageRepo implements Repository for testing.
 type mockMessageRepo struct {
-	messages        map[int64]*Message
-	dmParticipants  map[string]bool // key: channelID:userID -> isMember
-	outboxEvents    []*OutboxEvent
-	createErr       error
-	updateErr       error
-	softDeleteErr   error
-	isDMParticipant bool
-	listMessages    []MessageResponse
-	listMessagesErr error
+	messages            map[int64]*Message
+	dmParticipants      map[string]bool // key: channelID:userID -> isMember
+	outboxEvents        []*OutboxEvent
+	createErr           error
+	updateErr           error
+	softDeleteErr       error
+	isDMParticipant     bool
+	listMessages        []MessageResponse
+	listMessagesErr     error
+	messageReads        int
+	attachmentReads     int
+	attachment          *Attachment
+	attachmentChannelID int64
 }
 
 func (m *mockMessageRepo) GetDMOtherParticipant(ctx context.Context, channelID, userID int64) (int64, error) {
 	return 2, nil
 }
 
-func (m *mockMessageRepo) GetByID(ctx context.Context, id int64) (*Message, error) {
-	if msg, ok := m.messages[id]; ok {
+func (m *mockMessageRepo) GetByID(ctx context.Context, channelID, id int64) (*Message, error) {
+	m.messageReads++
+	if msg, ok := m.messages[id]; ok && msg.ChannelID == channelID {
 		return msg, nil
 	}
 	return nil, nil
@@ -60,8 +65,12 @@ func (m *mockMessageRepo) CreateMessageWithAttachments(ctx context.Context, msg 
 	}, nil
 }
 
-func (m *mockMessageRepo) GetAttachmentWithChannel(ctx context.Context, attachmentID int64) (*Attachment, int64, error) {
-	return nil, 0, nil
+func (m *mockMessageRepo) GetAttachment(ctx context.Context, channelID, attachmentID int64) (*Attachment, error) {
+	m.attachmentReads++
+	if m.attachment != nil && m.attachment.ID == attachmentID && m.attachmentChannelID == channelID {
+		return m.attachment, nil
+	}
+	return nil, nil
 }
 
 func (m *mockMessageRepo) Update(ctx context.Context, msg *Message, event *OutboxEvent) error {
@@ -198,25 +207,27 @@ func (m *mockPermissionsService) ResolveBatchChannelPermissions(ctx context.Cont
 }
 
 // mockMediaService implements media.Service for testing
-type mockMediaService struct{}
+type mockMediaService struct{ uploads, downloads int }
 
 func (m *mockMediaService) GenerateUploadURL(ctx context.Context, userID, channelID int64, req *media.UploadRequest) (*media.UploadResponse, error) {
-	return nil, nil
+	m.uploads++
+	return &media.UploadResponse{}, nil
 }
 
 func (m *mockMediaService) GenerateDownloadURL(ctx context.Context, objectKey string, expires time.Duration) (*media.DownloadResponse, error) {
-	return nil, nil
+	m.downloads++
+	return &media.DownloadResponse{DownloadURL: "test-download"}, nil
 }
 
 func (m *mockMediaService) MarkUploadComplete(ctx context.Context, uploadID, userID int64) (*media.PendingUpload, error) {
 	return nil, nil
 }
 
-func (m *mockMediaService) CancelUpload(ctx context.Context, uploadID, userID int64) error {
-	return nil
+func (m *mockMediaService) MarkScopedUploadComplete(ctx context.Context, uploadID, userID int64, category string, entityID int64) (*media.PendingUpload, error) {
+	return nil, nil
 }
 
-func (m *mockMediaService) DeletePendingUpload(ctx context.Context, uploadID int64) error {
+func (m *mockMediaService) CancelUpload(ctx context.Context, uploadID, userID int64) error {
 	return nil
 }
 
@@ -230,7 +241,7 @@ func (m *mockMediaService) GenerateObjectKey(category string, entityID int64, id
 
 func (m *mockMediaService) StartCleanupJob(ctx context.Context, interval time.Duration) {}
 
-type mockBlocksService struct{}
+type mockBlocksService struct{ blocked bool }
 
 func (m *mockBlocksService) BlockUser(ctx context.Context, blockerID, blockedID int64) error {
 	return nil
@@ -242,7 +253,7 @@ func (m *mockBlocksService) GetBlockedUsers(ctx context.Context, blockerID int64
 	return nil, nil
 }
 func (m *mockBlocksService) CanDM(ctx context.Context, userA, userB int64) (bool, error) {
-	return true, nil
+	return !m.blocked, nil
 }
 func (m *mockBlocksService) CheckMutualBlock(ctx context.Context, userA, userB int64) (bool, error) {
 	return false, nil
@@ -316,6 +327,7 @@ func TestSendMessage(t *testing.T) {
 	}
 
 	// 5. Valid Reply Target
+	permSvc.channelPerms[channelID] |= permissions.READ_MESSAGE_HISTORY
 	parentID := int64(999)
 	msgRepo.messages[parentID] = &Message{ID: parentID, ChannelID: channelID, Content: "parent"}
 	resp, err = svc.SendMessage(ctx, channelID, 1, &CreateMessageRequest{Content: "reply", ReplyToMessageID: &parentID})
@@ -340,8 +352,8 @@ func TestSendMessage(t *testing.T) {
 	otherMsgID := int64(777)
 	msgRepo.messages[otherMsgID] = &Message{ID: otherMsgID, ChannelID: otherChannelID, Content: "other channel parent"}
 	_, err = svc.SendMessage(ctx, channelID, 1, &CreateMessageRequest{Content: "reply", ReplyToMessageID: &otherMsgID})
-	if !errors.Is(err, ErrReplyTargetMismatch) {
-		t.Errorf("expected ErrReplyTargetMismatch, got: %v", err)
+	if !errors.Is(err, ErrReplyTargetNotFound) {
+		t.Errorf("expected ErrReplyTargetNotFound, got: %v", err)
 	}
 
 	// 8. Transaction Rollback
@@ -428,7 +440,7 @@ func TestEditMessage(t *testing.T) {
 
 	channelID := int64(100)
 	chanRepo.channels[channelID] = &channels.Channel{ID: channelID, GuildID: &guildID}
-	permSvc.channelPerms[channelID] = permissions.VIEW_CHANNEL
+	permSvc.channelPerms[channelID] = permissions.VIEW_CHANNEL | permissions.SEND_MESSAGES
 
 	msgID := int64(55)
 	msgRepo.messages[msgID] = &Message{ID: msgID, ChannelID: channelID, AuthorID: 1, Content: "old content"}
@@ -490,7 +502,7 @@ func TestDeleteMessage(t *testing.T) {
 
 	// Case 4: Non-author deletes message in DM channel (Always Denied)
 	dmChannelID := int64(500)
-	chanRepo.channels[dmChannelID] = &channels.Channel{ID: dmChannelID, GuildID: nil}
+	chanRepo.channels[dmChannelID] = &channels.Channel{ID: dmChannelID, GuildID: nil, Type: 3}
 	msgRepo.isDMParticipant = true
 	dmMsgID := int64(66)
 	msgRepo.messages[dmMsgID] = &Message{ID: dmMsgID, ChannelID: dmChannelID, AuthorID: 1, Content: "DM message"}
@@ -553,5 +565,87 @@ func TestGetMessages(t *testing.T) {
 	_, err = svc.GetMessages(ctx, channelID, 1, 0, -5)
 	if err != nil {
 		t.Fatalf("expected limit normalization success, got: %v", err)
+	}
+}
+
+func TestMessageAndAttachmentAuthorization(t *testing.T) {
+	ctx := context.Background()
+	guild := int64(1)
+	channelsRepo := &mockChannelRepo{channels: map[int64]*channels.Channel{
+		10: {ID: 10, GuildID: &guild, Type: 0}, 11: {ID: 11, GuildID: &guild, Type: 1}, 12: {ID: 12, GuildID: &guild, Type: 2}, 13: {ID: 13, Type: 3},
+	}}
+	repo := &mockMessageRepo{messages: map[int64]*Message{55: {ID: 55, ChannelID: 10, AuthorID: 1, Content: "secret"}}, attachment: &Attachment{ID: 77, StorageKey: "attachments/10/11111111-1111-1111-1111-111111111111.png"}, attachmentChannelID: 10, isDMParticipant: true}
+	perms := &mockPermissionsService{channelPerms: map[int64]permissions.Permission{}}
+	storage := &mockMediaService{}
+	blocks := &mockBlocksService{}
+	svc := NewService(repo, channelsRepo, perms, storage, blocks, nil, nil, nil)
+	upload := &media.UploadRequest{}
+	text := &CreateMessageRequest{Content: "hello"}
+	withAttachment := &CreateMessageRequest{AttachmentUploadIDs: []string{"99"}}
+	perms.channelPerms[10] = permissions.SEND_MESSAGES | permissions.ATTACH_FILES | permissions.MANAGE_MESSAGES | permissions.READ_MESSAGE_HISTORY
+	if _, err := svc.SendMessage(ctx, 10, 1, text); !isForbidden(err) {
+		t.Fatalf("hidden send: %v", err)
+	}
+	if _, err := svc.GenerateAttachmentUploadURL(ctx, 10, 1, upload); !isForbidden(err) {
+		t.Fatalf("hidden upload: %v", err)
+	}
+	if _, err := svc.EditMessage(ctx, 10, 55, 1, &UpdateMessageRequest{Content: "changed"}); !isForbidden(err) {
+		t.Fatalf("hidden edit: %v", err)
+	}
+	if err := svc.DeleteMessage(ctx, 10, 55, 1); !isForbidden(err) {
+		t.Fatalf("hidden delete: %v", err)
+	}
+	if _, err := svc.GetAttachmentDownloadURL(ctx, 10, 77, 1); !isForbidden(err) {
+		t.Fatalf("hidden download: %v", err)
+	}
+	if repo.messageReads != 0 || repo.attachmentReads != 0 || storage.uploads != 0 || storage.downloads != 0 || len(repo.outboxEvents) != 0 {
+		t.Fatal("denied request accessed or modified message resources")
+	}
+	perms.channelPerms[10] = permissions.VIEW_CHANNEL | permissions.SEND_MESSAGES
+	if _, err := svc.SendMessage(ctx, 10, 1, withAttachment); !isForbidden(err) {
+		t.Fatalf("send attachment without permission: %v", err)
+	}
+	if _, err := svc.GenerateAttachmentUploadURL(ctx, 10, 1, upload); !isForbidden(err) {
+		t.Fatalf("upload without attach permission: %v", err)
+	}
+	if _, err := svc.GetAttachmentDownloadURL(ctx, 10, 77, 1); !isForbidden(err) {
+		t.Fatalf("download without history permission: %v", err)
+	}
+	parent := int64(55)
+	if _, err := svc.SendMessage(ctx, 10, 1, &CreateMessageRequest{Content: "reply", ReplyToMessageID: &parent}); !isForbidden(err) {
+		t.Fatalf("reply without history permission: %v", err)
+	}
+	perms.channelPerms[10] = permissions.VIEW_CHANNEL | permissions.SEND_MESSAGES | permissions.ATTACH_FILES | permissions.READ_MESSAGE_HISTORY
+	if _, err := svc.SendMessage(ctx, 10, 1, withAttachment); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.GenerateAttachmentUploadURL(ctx, 10, 1, upload); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.GetAttachmentDownloadURL(ctx, 10, 77, 1); err != nil {
+		t.Fatal(err)
+	}
+	repo.attachment.StorageKey = "attachments/11/11111111-1111-1111-1111-111111111111.png"
+	if _, err := svc.GetAttachmentDownloadURL(ctx, 10, 77, 1); err == nil {
+		t.Fatal("legacy cross-channel attachment authorized")
+	}
+	if storage.downloads != 1 {
+		t.Fatal("invalid attachment received a download URL")
+	}
+	perms.channelPerms[10] = permissions.VIEW_CHANNEL
+	if _, err := svc.EditMessage(ctx, 10, 55, 1, &UpdateMessageRequest{Content: "changed"}); !isForbidden(err) {
+		t.Fatalf("edit without send permission: %v", err)
+	}
+	perms.channelPerms[11] = permissions.ADMINISTRATOR
+	if _, err := svc.SendMessage(ctx, 11, 1, text); err != nil {
+		t.Fatalf("voice chat unavailable: %v", err)
+	}
+	perms.channelPerms[12] = permissions.ADMINISTRATOR
+	if _, err := svc.SendMessage(ctx, 12, 1, text); err == nil {
+		t.Fatal("category accepted a message")
+	}
+	blocks.blocked = true
+	if _, err := svc.GenerateAttachmentUploadURL(ctx, 13, 1, upload); !isForbidden(err) {
+		t.Fatalf("blocked dm upload: %v", err)
 	}
 }

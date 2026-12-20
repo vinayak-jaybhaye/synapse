@@ -9,11 +9,13 @@ import (
 	"time"
 
 	"github.com/lib/pq"
+	apierrors "github.com/synapse/api/internal/errors"
+	"github.com/synapse/api/internal/media"
 	"github.com/synapse/api/internal/snowflake"
 )
 
 type Repository interface {
-	GetByID(ctx context.Context, id int64) (*Message, error)
+	GetByID(ctx context.Context, channelID, id int64) (*Message, error)
 	ListMessagesCursor(ctx context.Context, channelID, userID, beforeID int64, limit int) ([]MessageResponse, error)
 	CreateMessageWithAttachments(ctx context.Context, msg *Message, uploadIDs []int64) (*MessageResponse, error)
 	Update(ctx context.Context, msg *Message, event *OutboxEvent) error
@@ -23,7 +25,7 @@ type Repository interface {
 	UpdateReadStatePostgres(ctx context.Context, channelID, userID, lastReadMessageID int64) error
 	IsDMParticipant(ctx context.Context, channelID int64, userID int64) (bool, error)
 	GetDMOtherParticipant(ctx context.Context, channelID int64, userID int64) (int64, error)
-	GetAttachmentWithChannel(ctx context.Context, attachmentID int64) (*Attachment, int64, error)
+	GetAttachment(ctx context.Context, channelID, attachmentID int64) (*Attachment, error)
 	GetUserSummary(ctx context.Context, userID int64) (*UserSummary, error)
 	InsertMention(ctx context.Context, messageID, channelID, userID int64) error
 }
@@ -55,17 +57,17 @@ func scanReplyPreview(pID sql.NullInt64, pAuthorID sql.NullInt64, pUsername sql.
 	return preview
 }
 
-func (r *pgRepository) GetByID(ctx context.Context, id int64) (*Message, error) {
+func (r *pgRepository) GetByID(ctx context.Context, channelID, id int64) (*Message, error) {
 	query := `
 		SELECT 
 			m.id, m.channel_id, m.author_id, m.reply_to_message_id, m.message_type, m.content, m.metadata, m.created_at, m.edited_at,
 			p.id, p.author_id, pu.username, p.content, p.deleted_at,
 			u.username, u.display_name, u.avatar_key, u.banner_key, u.bio
 		FROM messages m
-		LEFT JOIN messages p ON m.reply_to_message_id = p.id
+		LEFT JOIN messages p ON m.reply_to_message_id = p.id AND p.channel_id = m.channel_id
 		LEFT JOIN users pu ON p.author_id = pu.id
 		LEFT JOIN users u ON m.author_id = u.id
-		WHERE m.id = $1 AND m.deleted_at IS NULL
+		WHERE m.id = $1 AND m.channel_id = $2 AND m.deleted_at IS NULL
 	`
 	var msg Message
 	var replyID sql.NullInt64
@@ -82,7 +84,7 @@ func (r *pgRepository) GetByID(ctx context.Context, id int64) (*Message, error) 
 	var uBannerKey sql.NullString
 	var uBio sql.NullString
 
-	err := r.db.QueryRowContext(ctx, query, id).Scan(
+	err := r.db.QueryRowContext(ctx, query, id, channelID).Scan(
 		&msg.ID, &msg.ChannelID, &msg.AuthorID, &replyID, &msg.MessageType, &msg.Content, &msg.Metadata, &msg.CreatedAt, &msg.EditedAt,
 		&pID, &pAuthorID, &pUsername, &pContent, &pDeletedAt,
 		&uUsername, &uDisplayName, &uAvatarKey, &uBannerKey, &uBio,
@@ -94,7 +96,7 @@ func (r *pgRepository) GetByID(ctx context.Context, id int64) (*Message, error) 
 		return nil, fmt.Errorf("failed to get message: %w", err)
 	}
 
-	if replyID.Valid {
+	if replyID.Valid && pID.Valid {
 		msg.ReplyToMessageID = &replyID.Int64
 	}
 
@@ -118,7 +120,7 @@ func (r *pgRepository) GetByID(ctx context.Context, id int64) (*Message, error) 
 		for attRows.Next() {
 			var a Attachment
 			a.MessageID = msg.ID
-			if err := attRows.Scan(&a.ID, &a.StorageKey, &a.FileName, &a.FileSize, &a.MimeType); err == nil {
+			if err := attRows.Scan(&a.ID, &a.StorageKey, &a.FileName, &a.FileSize, &a.MimeType); err == nil && media.ObjectKeyMatchesScope(media.CategoryAttachment, channelID, a.StorageKey) {
 				attachments = append(attachments, a)
 			}
 		}
@@ -152,7 +154,7 @@ func (r *pgRepository) ListMessagesCursor(ctx context.Context, channelID, userID
 				p.id, p.author_id, pu.username, p.content, p.deleted_at,
 				u.username, u.display_name, u.avatar_key, u.banner_key, u.bio
 			FROM messages m
-			LEFT JOIN messages p ON m.reply_to_message_id = p.id
+			LEFT JOIN messages p ON m.reply_to_message_id = p.id AND p.channel_id = m.channel_id
 			LEFT JOIN users pu ON p.author_id = pu.id
 			LEFT JOIN users u ON m.author_id = u.id
 			WHERE m.channel_id = $1 AND m.id < $2
@@ -167,7 +169,7 @@ func (r *pgRepository) ListMessagesCursor(ctx context.Context, channelID, userID
 				p.id, p.author_id, pu.username, p.content, p.deleted_at,
 				u.username, u.display_name, u.avatar_key, u.banner_key, u.bio
 			FROM messages m
-			LEFT JOIN messages p ON m.reply_to_message_id = p.id
+			LEFT JOIN messages p ON m.reply_to_message_id = p.id AND p.channel_id = m.channel_id
 			LEFT JOIN users pu ON p.author_id = pu.id
 			LEFT JOIN users u ON m.author_id = u.id
 			WHERE m.channel_id = $1
@@ -210,7 +212,7 @@ func (r *pgRepository) ListMessagesCursor(ctx context.Context, channelID, userID
 			return nil, fmt.Errorf("failed to scan message row: %w", err)
 		}
 
-		if replyID.Valid {
+		if replyID.Valid && pID.Valid {
 			mr.ReplyToMessageID = &replyID.Int64
 		}
 
@@ -228,13 +230,17 @@ func (r *pgRepository) ListMessagesCursor(ctx context.Context, channelID, userID
 		if deletedAt.Valid {
 			mr.Deleted = true
 			mr.Content = ""
+			mr.ReplyPreview = nil
+			mr.ReplyToMessageID = nil
 		} else {
 			mr.Deleted = false
 		}
 		mr.Reactions = []ReactionSummary{}
 
 		list = append(list, mr)
-		messageIDs = append(messageIDs, mr.ID)
+		if !mr.Deleted {
+			messageIDs = append(messageIDs, mr.ID)
+		}
 	}
 
 	if err = rows.Err(); err != nil {
@@ -297,7 +303,9 @@ func (r *pgRepository) ListMessagesCursor(ctx context.Context, channelID, userID
 		if err := attachRows.Scan(&a.ID, &a.MessageID, &a.StorageKey, &a.FileName, &a.FileSize, &a.MimeType); err != nil {
 			return nil, fmt.Errorf("failed to scan attachment row: %w", err)
 		}
-		attachmentsMap[a.MessageID] = append(attachmentsMap[a.MessageID], a)
+		if media.ObjectKeyMatchesScope(media.CategoryAttachment, channelID, a.StorageKey) {
+			attachmentsMap[a.MessageID] = append(attachmentsMap[a.MessageID], a)
+		}
 	}
 
 	for i := range list {
@@ -334,10 +342,15 @@ func (r *pgRepository) CreateMessageWithAttachments(ctx context.Context, msg *Me
 
 	// 2. Consume Attachments
 	if len(uploadIDs) > 0 {
+		keyPattern := media.ObjectKeyPattern(media.CategoryAttachment, msg.ChannelID)
+		if keyPattern == "" {
+			return nil, ErrInvalidAttachmentUpload
+		}
 		consumeQuery := `
 			WITH consumed_uploads AS (
-				DELETE FROM pending_uploads
+				UPDATE pending_uploads SET status = 'CONSUMED'
 				WHERE id = ANY($1) AND user_id = $2 AND status = 'UPLOADED'
+				  AND category = $4 AND verified_at IS NOT NULL AND expires_at > clock_timestamp() AND object_key ~ $5
 				RETURNING object_key, file_name, file_size, mime_type
 			)
 			INSERT INTO message_attachments (id, message_id, storage_key, file_name, file_size, mime_type)
@@ -345,7 +358,7 @@ func (r *pgRepository) CreateMessageWithAttachments(ctx context.Context, msg *Me
 			FROM consumed_uploads
 			RETURNING id;
 		`
-		rows, err := tx.QueryContext(ctx, consumeQuery, pq.Array(uploadIDs), msg.AuthorID, msg.ID)
+		rows, err := tx.QueryContext(ctx, consumeQuery, pq.Array(uploadIDs), msg.AuthorID, msg.ID, media.CategoryAttachment, keyPattern)
 		if err != nil {
 			return nil, fmt.Errorf("failed to consume pending uploads: %w", err)
 		}
@@ -355,8 +368,11 @@ func (r *pgRepository) CreateMessageWithAttachments(ctx context.Context, msg *Me
 		for rows.Next() {
 			consumedCount++
 		}
+		if err := rows.Err(); err != nil {
+			return nil, fmt.Errorf("failed to read consumed uploads: %w", err)
+		}
 		if consumedCount != len(uploadIDs) {
-			return nil, errors.New("one or more attachments could not be verified or are not uploaded")
+			return nil, ErrInvalidAttachmentUpload
 		}
 	}
 
@@ -378,7 +394,7 @@ func (r *pgRepository) CreateMessageWithAttachments(ctx context.Context, msg *Me
 			p.id, p.author_id, pu.username, p.content, p.deleted_at,
 			u.username, u.display_name, u.avatar_key, u.banner_key, u.bio
 		FROM messages m
-		LEFT JOIN messages p ON m.reply_to_message_id = p.id
+		LEFT JOIN messages p ON m.reply_to_message_id = p.id AND p.channel_id = m.channel_id
 		LEFT JOIN users pu ON p.author_id = pu.id
 		LEFT JOIN users u ON m.author_id = u.id
 		WHERE m.id = $1
@@ -459,10 +475,15 @@ func (r *pgRepository) Update(ctx context.Context, msg *Message, event *OutboxEv
 	}
 	defer tx.Rollback()
 
-	query := `UPDATE messages SET content = $1, edited_at = $2 WHERE id = $3 AND deleted_at IS NULL`
-	_, err = tx.ExecContext(ctx, query, msg.Content, msg.EditedAt, msg.ID)
+	query := `UPDATE messages SET content = $1, edited_at = $2 WHERE id = $3 AND channel_id = $4 AND author_id = $5 AND deleted_at IS NULL`
+	result, err := tx.ExecContext(ctx, query, msg.Content, msg.EditedAt, msg.ID, msg.ChannelID, msg.AuthorID)
 	if err != nil {
 		return fmt.Errorf("failed to update message: %w", err)
+	}
+	if count, err := result.RowsAffected(); err != nil {
+		return err
+	} else if count == 0 {
+		return apierrors.NewNotFound("message not found")
 	}
 
 	insertOutbox := `
@@ -484,10 +505,15 @@ func (r *pgRepository) SoftDelete(ctx context.Context, id int64, event *OutboxEv
 	}
 	defer tx.Rollback()
 
-	query := `UPDATE messages SET deleted_at = $1 WHERE id = $2 AND deleted_at IS NULL`
-	_, err = tx.ExecContext(ctx, query, time.Now(), id)
+	query := `UPDATE messages SET deleted_at = $1 WHERE id = $2 AND channel_id = $3 AND deleted_at IS NULL`
+	result, err := tx.ExecContext(ctx, query, time.Now(), id, event.AggregateID)
 	if err != nil {
 		return fmt.Errorf("failed to soft-delete message: %w", err)
+	}
+	if count, err := result.RowsAffected(); err != nil {
+		return err
+	} else if count == 0 {
+		return apierrors.NewNotFound("message not found")
 	}
 
 	insertOutbox := `
@@ -605,25 +631,24 @@ func (r *pgRepository) GetDMOtherParticipant(ctx context.Context, channelID int6
 	return otherID, nil
 }
 
-func (r *pgRepository) GetAttachmentWithChannel(ctx context.Context, attachmentID int64) (*Attachment, int64, error) {
+func (r *pgRepository) GetAttachment(ctx context.Context, channelID, attachmentID int64) (*Attachment, error) {
 	query := `
-		SELECT a.id, a.message_id, a.storage_key, a.file_name, a.file_size, a.mime_type, m.channel_id
-		FROM message_attachments a
-		JOIN messages m ON a.message_id = m.id
-		WHERE a.id = $1 AND m.deleted_at IS NULL
-	`
+  SELECT a.id, a.message_id, a.storage_key, a.file_name, a.file_size, a.mime_type
+  FROM message_attachments a
+  JOIN messages m ON a.message_id = m.id
+  WHERE a.id = $1 AND m.channel_id = $2 AND m.deleted_at IS NULL
+ `
 	var a Attachment
-	var channelID int64
-	err := r.db.QueryRowContext(ctx, query, attachmentID).Scan(
-		&a.ID, &a.MessageID, &a.StorageKey, &a.FileName, &a.FileSize, &a.MimeType, &channelID,
+	err := r.db.QueryRowContext(ctx, query, attachmentID, channelID).Scan(
+		&a.ID, &a.MessageID, &a.StorageKey, &a.FileName, &a.FileSize, &a.MimeType,
 	)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, 0, nil
-		}
-		return nil, 0, fmt.Errorf("failed to get attachment: %w", err)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
 	}
-	return &a, channelID, nil
+	if err != nil {
+		return nil, fmt.Errorf("failed to get attachment: %w", err)
+	}
+	return &a, nil
 }
 
 func (r *pgRepository) GetUserSummary(ctx context.Context, userID int64) (*UserSummary, error) {

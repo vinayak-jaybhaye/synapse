@@ -3,6 +3,7 @@ package messages
 import (
 	"context"
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"strconv"
 	"time"
@@ -62,20 +63,33 @@ func (s *service) verifyChannelAccess(ctx context.Context, channelID, userID int
 	if err != nil {
 		return nil, err
 	}
-	if ch == nil {
+	if ch == nil || ch.DeletedAt != nil {
 		return nil, errors.NewNotFound("channel not found")
 	}
 
 	if ch.GuildID != nil {
+		// Voice channels have a text chat; categories do not contain messages.
+		if ch.Type != 0 && ch.Type != 1 {
+			return nil, errors.NewNotFound("message channel not found")
+		}
 		// Guild Channel: Verify permission bitmask through the permissions engine
 		mask, err := s.permissionService.ResolveChannelPermissions(ctx, *ch.GuildID, channelID, userID)
-		if err != nil {
-			return nil, err
+		if stderrors.Is(err, permissions.ErrMemberNotFound) {
+			return nil, errors.NewForbidden("access denied: not a guild member")
 		}
-		if !permissions.HasAllPermissions(mask, perms...) {
+		if stderrors.Is(err, permissions.ErrChannelNotFound) {
+			return nil, errors.NewNotFound("channel not found")
+		}
+		if err != nil {
+			return nil, errors.NewInternal("could not resolve channel permissions")
+		}
+		if !permissions.HasPermission(mask, permissions.VIEW_CHANNEL) || !permissions.HasAllPermissions(mask, perms...) {
 			return nil, errors.NewForbidden("access denied: insufficient permissions in this channel")
 		}
 	} else {
+		if ch.Type != 3 {
+			return nil, errors.NewNotFound("message channel not found")
+		}
 		// DM Channel: Verify direct conversation membership
 		isParticipant, err := s.repo.IsDMParticipant(ctx, channelID, userID)
 		if err != nil {
@@ -115,7 +129,14 @@ func (s *service) SendMessage(ctx context.Context, channelID, userID int64, req 
 	}
 
 	// 2. Channel Authorization Verification
-	ch, err := s.verifyChannelAccess(ctx, channelID, userID, permissions.SEND_MESSAGES)
+	required := []permissions.Permission{permissions.SEND_MESSAGES}
+	if hasAttachments {
+		required = append(required, permissions.ATTACH_FILES)
+	}
+	if req.ReplyToMessageID != nil {
+		required = append(required, permissions.READ_MESSAGE_HISTORY)
+	}
+	ch, err := s.verifyChannelAccess(ctx, channelID, userID, required...)
 	if err != nil {
 		return nil, err
 	}
@@ -137,15 +158,12 @@ func (s *service) SendMessage(ctx context.Context, channelID, userID int64, req 
 
 	// 3. Optional Reply Parent Validation
 	if req.ReplyToMessageID != nil {
-		parent, err := s.repo.GetByID(ctx, *req.ReplyToMessageID)
+		parent, err := s.repo.GetByID(ctx, channelID, *req.ReplyToMessageID)
 		if err != nil {
 			return nil, err
 		}
-		if parent == nil {
+		if parent == nil || parent.ChannelID != channelID {
 			return nil, ErrReplyTargetNotFound
-		}
-		if parent.ChannelID != channelID {
-			return nil, ErrReplyTargetMismatch
 		}
 	}
 
@@ -162,12 +180,17 @@ func (s *service) SendMessage(ctx context.Context, channelID, userID int64, req 
 	}
 
 	// 5. Consume Attachments and Persist
-	var uploadIDs []int64
+	uploadIDs := make([]int64, 0, len(req.AttachmentUploadIDs))
+	seenUploads := make(map[int64]struct{}, len(req.AttachmentUploadIDs))
 	for _, idStr := range req.AttachmentUploadIDs {
 		id, err := strconv.ParseInt(idStr, 10, 64)
-		if err != nil {
+		if err != nil || id <= 0 {
 			return nil, errors.NewBadRequest("invalid attachment upload ID format")
 		}
+		if _, exists := seenUploads[id]; exists {
+			return nil, errors.NewBadRequest("duplicate attachment upload ID")
+		}
+		seenUploads[id] = struct{}{}
 		uploadIDs = append(uploadIDs, id)
 	}
 
@@ -211,19 +234,17 @@ func (s *service) EditMessage(ctx context.Context, channelID, messageID, userID 
 		return nil, ErrContentTooLong
 	}
 
-	// 2. Load Message
-	msg, err := s.repo.GetByID(ctx, messageID)
+	// 2. Verify current write access before looking up the message.
+	ch, err := s.verifyChannelAccess(ctx, channelID, userID, permissions.SEND_MESSAGES)
+	if err != nil {
+		return nil, err
+	}
+	msg, err := s.repo.GetByID(ctx, channelID, messageID)
 	if err != nil {
 		return nil, err
 	}
 	if msg == nil || msg.ChannelID != channelID {
 		return nil, errors.NewNotFound("message not found")
-	}
-
-	// 3. Verify Channel Access
-	ch, err := s.verifyChannelAccess(ctx, channelID, userID, permissions.VIEW_CHANNEL)
-	if err != nil {
-		return nil, err
 	}
 
 	// 3.5. Block Verification for DMs
@@ -281,19 +302,16 @@ func (s *service) EditMessage(ctx context.Context, channelID, messageID, userID 
 }
 
 func (s *service) DeleteMessage(ctx context.Context, channelID, messageID, userID int64) error {
-	// 1. Load Message
-	msg, err := s.repo.GetByID(ctx, messageID)
+	ch, err := s.verifyChannelAccess(ctx, channelID, userID)
+	if err != nil {
+		return err
+	}
+	msg, err := s.repo.GetByID(ctx, channelID, messageID)
 	if err != nil {
 		return err
 	}
 	if msg == nil || msg.ChannelID != channelID {
 		return errors.NewNotFound("message not found")
-	}
-
-	// 2. Verify Channel Access (Requires VIEW_CHANNEL / DM member verification)
-	ch, err := s.verifyChannelAccess(ctx, channelID, userID, permissions.VIEW_CHANNEL)
-	if err != nil {
-		return err
 	}
 
 	// 3. Verify Deletion Permissions
@@ -308,7 +326,7 @@ func (s *service) DeleteMessage(ctx context.Context, channelID, messageID, userI
 		if err != nil {
 			return err
 		}
-		if !permissions.HasAllPermissions(mask, permissions.MANAGE_MESSAGES) {
+		if !permissions.HasAllPermissions(mask, permissions.VIEW_CHANNEL, permissions.MANAGE_MESSAGES) {
 			return errors.NewForbidden("insufficient permissions to delete message")
 		}
 	}
@@ -380,7 +398,7 @@ func (s *service) AddMessageReaction(ctx context.Context, channelID, messageID, 
 		return err
 	}
 
-	msg, err := s.repo.GetByID(ctx, messageID)
+	msg, err := s.repo.GetByID(ctx, channelID, messageID)
 	if err != nil {
 		return err
 	}
@@ -455,7 +473,7 @@ func (s *service) RemoveMessageReaction(ctx context.Context, channelID, messageI
 		return err
 	}
 
-	msg, err := s.repo.GetByID(ctx, messageID)
+	msg, err := s.repo.GetByID(ctx, channelID, messageID)
 	if err != nil {
 		return err
 	}
@@ -488,9 +506,22 @@ func (s *service) RemoveMessageReaction(ctx context.Context, channelID, messageI
 
 func (s *service) GenerateAttachmentUploadURL(ctx context.Context, channelID, userID int64, req *media.UploadRequest) (*media.UploadResponse, error) {
 	// 1. Verify channel access and ATTACH_FILES permission
-	_, err := s.verifyChannelAccess(ctx, channelID, userID, permissions.SEND_MESSAGES, permissions.ATTACH_FILES)
+	ch, err := s.verifyChannelAccess(ctx, channelID, userID, permissions.SEND_MESSAGES, permissions.ATTACH_FILES)
 	if err != nil {
 		return nil, err
+	}
+	if ch.GuildID == nil {
+		otherID, err := s.repo.GetDMOtherParticipant(ctx, channelID, userID)
+		if err != nil {
+			return nil, err
+		}
+		allowed, err := s.blocksService.CanDM(ctx, userID, otherID)
+		if err != nil {
+			return nil, err
+		}
+		if !allowed {
+			return nil, errors.NewForbidden("you can no longer send messages to this user")
+		}
 	}
 
 	// 2. Force the correct category regardless of what the client sent
@@ -501,22 +532,16 @@ func (s *service) GenerateAttachmentUploadURL(ctx context.Context, channelID, us
 }
 
 func (s *service) GetAttachmentDownloadURL(ctx context.Context, channelID, attachmentID, userID int64) (string, error) {
-	// 1. Fetch attachment and verify its channel
-	attachment, actualChannelID, err := s.repo.GetAttachmentWithChannel(ctx, attachmentID)
+	// Authorize access to stored message content before looking up the attachment.
+	if _, err := s.verifyChannelAccess(ctx, channelID, userID, permissions.READ_MESSAGE_HISTORY); err != nil {
+		return "", err
+	}
+	attachment, err := s.repo.GetAttachment(ctx, channelID, attachmentID)
 	if err != nil {
 		return "", err
 	}
-	if attachment == nil {
+	if attachment == nil || !media.ObjectKeyMatchesScope(media.CategoryAttachment, channelID, attachment.StorageKey) {
 		return "", errors.NewNotFound("attachment not found")
-	}
-	if actualChannelID != channelID {
-		return "", errors.NewForbidden("attachment does not belong to the requested channel")
-	}
-
-	// 2. Verify user has access to view the channel
-	_, err = s.verifyChannelAccess(ctx, channelID, userID, permissions.VIEW_CHANNEL)
-	if err != nil {
-		return "", err
 	}
 
 	// 3. Generate a short-lived download URL (15 minutes)

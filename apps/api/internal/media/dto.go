@@ -2,7 +2,7 @@ package media
 
 type UploadRequest struct {
 	Category    string `json:"category" binding:"required"`
-	Extension   string `json:"extension" binding:"required"`
+	Extension   string `json:"extension"`
 	FileName    string `json:"file_name" binding:"required"`
 	Size        int64  `json:"size" binding:"required"`
 	ContentType string `json:"content_type" binding:"required"`

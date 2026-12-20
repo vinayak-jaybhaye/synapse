@@ -9,7 +9,9 @@ import (
 	"strconv"
 
 	"github.com/lib/pq"
+	apierrors "github.com/synapse/api/internal/errors"
 	"github.com/synapse/api/internal/events"
+	"github.com/synapse/api/internal/media"
 	"github.com/synapse/api/internal/snowflake"
 	"github.com/synapse/permissions"
 )
@@ -20,7 +22,7 @@ type Repository interface {
 	GetMember(ctx context.Context, guildID, userID int64) (*GuildMember, error)
 	ListMembersCursor(ctx context.Context, guildID, afterUserID int64, limit int) ([]MemberWithUser, error)
 	UpdateMember(ctx context.Context, m *GuildMember, event *OutboxEvent) error
-	UpdateGuild(ctx context.Context, g *Guild, event *OutboxEvent) error
+	UpdateGuild(ctx context.Context, g *Guild, actorID int64, uploads []*media.PendingUpload, event *OutboxEvent) error
 	RemoveMember(ctx context.Context, guildID, userID int64, event *OutboxEvent) error
 	BanMember(ctx context.Context, guildID, userID, bannedByID int64, reason string, event *OutboxEvent) error
 	ListBans(ctx context.Context, guildID int64) ([]BanWithUser, error)
@@ -238,20 +240,32 @@ func (r *pgRepository) UpdateMember(ctx context.Context, m *GuildMember, event *
 	return tx.Commit()
 }
 
-func (r *pgRepository) UpdateGuild(ctx context.Context, g *Guild, event *OutboxEvent) error {
+func (r *pgRepository) UpdateGuild(ctx context.Context, g *Guild, actorID int64, uploads []*media.PendingUpload, event *OutboxEvent) error {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("failed to begin tx: %w", err)
 	}
 	defer tx.Rollback()
 
-	query := `UPDATE guilds SET name = $1, description = $2, icon_key = $3, banner_key = $4, updated_at = NOW(), version = version + 1 WHERE id = $5 AND deleted_at IS NULL`
-	_, err = tx.ExecContext(ctx, query, g.Name, g.Description, g.IconKey, g.BannerKey, g.ID)
+	query := `UPDATE guilds SET name=$1,description=$2,icon_key=$3,banner_key=$4,updated_at=clock_timestamp(),version=version+1
+  WHERE id=$5 AND version=$6 AND deleted_at IS NULL RETURNING version,updated_at`
+	err = tx.QueryRowContext(ctx, query, g.Name, g.Description, g.IconKey, g.BannerKey, g.ID, g.Version).Scan(&g.Version, &g.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return apierrors.NewConflict("guild changed while editing")
+	}
 	if err != nil {
 		return fmt.Errorf("failed to update guild: %w", err)
 	}
 
+	if err := media.ConsumeVerifiedUploads(ctx, tx, actorID, g.ID, uploads); err != nil {
+		return err
+	}
 	if event != nil {
+		// The update event carries the version and timestamp committed by PostgreSQL.
+		event.Payload, err = json.Marshal(g)
+		if err != nil {
+			return err
+		}
 		insertOutbox := `
 			INSERT INTO outbox_events (id, aggregate_type, aggregate_id, event_type, payload, status, partition_key) 
 			VALUES ($1, $2, $3, $4, $5, 0, $6)

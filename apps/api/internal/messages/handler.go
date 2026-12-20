@@ -384,5 +384,6 @@ func (h *Handler) DownloadAttachment(c *gin.Context) {
 		return
 	}
 
+	c.Header("Cache-Control", "private, no-store")
 	c.Redirect(http.StatusTemporaryRedirect, downloadURL)
 }
