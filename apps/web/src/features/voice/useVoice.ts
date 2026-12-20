@@ -62,15 +62,18 @@ export function useVoice() {
 
     const existing = store.participants.get(userId);
     let self_deaf = existing?.self_deaf ?? false;
-    let server_mute = existing?.server_mute ?? false;
-    let server_deaf = existing?.server_deaf ?? false;
+    // LiveKit permissions are server-controlled. Participants can edit their own metadata.
+    const server_mute = participant.permissions
+      ? !participant.permissions.canPublish
+      : (existing?.server_mute ?? false);
+    const server_deaf = participant.permissions
+      ? !participant.permissions.canSubscribe
+      : (existing?.server_deaf ?? false);
 
     if (participant.metadata) {
       try {
         const data = JSON.parse(participant.metadata);
         if (typeof data.self_deaf === "boolean") self_deaf = data.self_deaf;
-        if (typeof data.server_mute === "boolean") server_mute = data.server_mute;
-        if (typeof data.server_deaf === "boolean") server_deaf = data.server_deaf;
       } catch {}
     }
 
@@ -299,6 +302,10 @@ export function useVoice() {
             syncParticipantState(participant, room);
           },
         )
+        .on(RoomEvent.ParticipantPermissionsChanged, (_previous, participant) => {
+          if (!isCurrentRoom()) return;
+          syncParticipantState(participant, room);
+        })
         .on(RoomEvent.Disconnected, (reason?: DisconnectReason) => {
           if (!isCurrentRoom()) return;
           store.setConnectionState(ConnectionState.Disconnected);

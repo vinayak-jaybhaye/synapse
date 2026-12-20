@@ -141,12 +141,14 @@ func main() {
 	voiceService := voice.NewService(
 		voiceRepo,
 		lkClient,
+		channelRepo,
+		roleRepo,
 		permissionService,
 		time.Duration(cfg.VoiceStateTTL)*time.Second,
 		cfg.LiveKitURL,
 		auditService,
 	)
-	voiceHandler := voice.NewHandler(voiceService, channelRepo)
+	voiceHandler := voice.NewHandler(voiceService)
 
 	// 7. Instantiate Handlers
 	authHandler := auth.NewAuthHandler(authService, sessionService, cfg)

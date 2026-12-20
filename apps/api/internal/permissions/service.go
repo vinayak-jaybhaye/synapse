@@ -99,7 +99,10 @@ func (s *permissionsService) ResolveGuildPermissions(ctx context.Context, guildI
 // ResolveChannelPermissions calculates final channel permissions using base permissions and channel role overrides.
 func (s *permissionsService) ResolveChannelPermissions(ctx context.Context, guildID, channelID, userID int64) (Permission, error) {
 	chGuildID, err := s.channelRepo.GetChannelGuildID(ctx, channelID)
-	if err != nil || chGuildID != guildID {
+	if err != nil {
+		return 0, err
+	}
+	if chGuildID != guildID {
 		return 0, ErrChannelNotFound
 	}
 

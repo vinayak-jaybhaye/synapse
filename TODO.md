@@ -12,12 +12,13 @@ Work through the phases in order of priority. Each phase has independently actio
 - [x] Invalidate existing WebSocket connections when their session or device expires or is revoked. Reject repeated identification on an established connection.
 - [x] Move browser authentication to secure HTTP-only cookies where practical. Restrict WebSocket origins and remove query-string session tokens. Add CSRF protection where needed.
 - [x] Remove session tokens, login responses and private message payloads from production logs.
-- [ ] Add access checks to voice participant listing, voice joins and moderation operations. Verify channel type and visibility before granting LiveKit access.
+- [x] Add access checks to voice participant listing, voice joins and moderation operations. Verify channel type and visibility before granting LiveKit access.
 - [ ] Validate message and attachment authorization, including `VIEW_CHANNEL`, `ATTACH_FILES`, upload ownership, category, channel scope and expiry.
 - [ ] Verify uploaded objects in S3 before marking uploads complete. Enforce actual file sizes and content types and handle expired or missing objects.
 - [ ] Add rate limits and request-size limits for authentication, messaging, invites, typing events, user search and media uploads.
 - [ ] Review development credentials in `.env.example`, remove real-looking secrets, and rotate any exposed credentials that are still valid.
 - [ ] Add authorization regression tests for private channels, blocked users, role changes, session revocation and non-member access.
+- [ ] Reconcile active LiveKit access when channel permissions or membership change, including revocation of previously issued join credentials. Ensure LiveKit webhooks are configured across environments.
 
 ## P1 — Real-time and data reliability
 

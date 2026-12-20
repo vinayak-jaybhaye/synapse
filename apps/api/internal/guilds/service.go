@@ -350,48 +350,7 @@ func (s *service) UpdateGuild(ctx context.Context, guildID, userID int64, req *U
 }
 
 func (s *service) compareRoleHierarchy(ctx context.Context, guildID, requesterUserID, targetUserID int64) (bool, error) {
-	ownerID, err := s.roleRepo.GetGuildOwner(ctx, guildID)
-	if err != nil {
-		return false, err
-	}
-
-	// Owner can bypass hierarchy checks
-	if requesterUserID == ownerID {
-		return true, nil
-	}
-
-	// Owner can never be targeted
-	if targetUserID == ownerID {
-		return false, nil
-	}
-
-	// Fetch requester roles
-	reqRoles, err := s.roleRepo.GetMemberRoles(ctx, guildID, requesterUserID)
-	if err != nil {
-		return false, err
-	}
-
-	// Fetch target roles
-	targetRoles, err := s.roleRepo.GetMemberRoles(ctx, guildID, targetUserID)
-	if err != nil {
-		return false, err
-	}
-
-	var maxReqPos int = -1
-	for _, r := range reqRoles {
-		if r.Position > maxReqPos {
-			maxReqPos = r.Position
-		}
-	}
-
-	var maxTargetPos int = -1
-	for _, r := range targetRoles {
-		if r.Position > maxTargetPos {
-			maxTargetPos = r.Position
-		}
-	}
-
-	return maxReqPos > maxTargetPos, nil
+	return roles.CanModerateMember(ctx, s.roleRepo, guildID, requesterUserID, targetUserID)
 }
 
 func (s *service) KickMember(ctx context.Context, guildID, targetUserID, requesterUserID int64) error {

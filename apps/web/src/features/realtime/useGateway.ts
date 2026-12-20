@@ -380,10 +380,16 @@ export function useGateway() {
 
           // If the leave event is for the local user, we were kicked/ejected!
           const action = payload.action as string;
-          const state = payload.state as { user_id?: string } | undefined;
+          const state = payload.state as VoiceStateEvent["state"] | undefined;
           const localUser = useAuthStore.getState().user;
-          if (action === "leave" && localUser && state && state.user_id === localUser.id) {
-            const activeRoom = useVoiceStore.getState().room;
+          const { room: activeRoom, activeGuildId, activeChannelId } = useVoiceStore.getState();
+          if (
+            action === "leave" &&
+            localUser &&
+            state?.user_id === localUser.id &&
+            state.guild_id === activeGuildId &&
+            state.channel_id === activeChannelId
+          ) {
             if (activeRoom) {
               console.warn(
                 "[Gateway] Local user evicted from voice channel; disconnecting local WebRTC room.",

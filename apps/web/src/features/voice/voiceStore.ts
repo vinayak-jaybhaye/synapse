@@ -118,12 +118,17 @@ export const useVoiceStore = create<VoiceStore>((set, get) => ({
 
   updateFromGatewayEvent(event) {
     const { state, action } = event;
+    const { activeGuildId, activeChannelId } = get();
+    const isActiveRoom = state.guild_id === activeGuildId && state.channel_id === activeChannelId;
     const userId = state.user_id;
 
     if (action === "leave") {
-      get().removeParticipant(userId);
+      const participant = get().participants.get(userId);
+      if (participant?.channel_id === state.channel_id && participant.guild_id === state.guild_id) {
+        get().removeParticipant(userId);
+      }
       // If it's us, clear our own state
-      if (get().selfState?.user_id === userId) {
+      if (isActiveRoom && get().selfState?.user_id === userId) {
         set({ selfState: null });
       }
       return;
@@ -138,7 +143,7 @@ export const useVoiceStore = create<VoiceStore>((set, get) => ({
 
     // If it's our own state, sync selfState
     const { selfState } = get();
-    if (selfState?.user_id === userId || action === "join") {
+    if (isActiveRoom && selfState?.user_id === userId) {
       set({ selfState: state });
     }
   },

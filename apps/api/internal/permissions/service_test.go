@@ -33,6 +33,7 @@ type mockChannelRepo struct {
 	guilds    map[int64]int64
 	overrides map[int64][]ChannelRolePermission
 	batchErr  error
+	guildErr  error
 }
 
 func (m *mockChannelRepo) GetRoleOverrides(ctx context.Context, channelID int64) ([]ChannelRolePermission, error) {
@@ -53,6 +54,9 @@ func (m *mockChannelRepo) GetGuildChannelOverrides(ctx context.Context, guildID 
 }
 
 func (m *mockChannelRepo) GetChannelGuildID(ctx context.Context, channelID int64) (int64, error) {
+	if m.guildErr != nil {
+		return 0, m.guildErr
+	}
 	gID, ok := m.guilds[channelID]
 	if !ok {
 		return 0, ErrChannelNotFound
@@ -387,5 +391,13 @@ func TestHasGuildAndChannelPermission(t *testing.T) {
 	has, err = svc.HasChannelPermission(ctx, 10, 200, 1, SEND_MESSAGES)
 	if err != nil || has {
 		t.Errorf("expected HasChannelPermission false, got %v, err=%v", has, err)
+	}
+}
+
+func TestResolveChannelPermissionsPreservesLookupFailure(t *testing.T) {
+	failure := errors.New("database unavailable")
+	svc := NewService(&mockRoleRepo{}, &mockChannelRepo{guildErr: failure})
+	if _, err := svc.ResolveChannelPermissions(context.Background(), 1, 2, 3); !errors.Is(err, failure) {
+		t.Fatalf("expected database failure, got %v", err)
 	}
 }

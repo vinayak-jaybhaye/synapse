@@ -7,7 +7,9 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
+	"github.com/synapse/api/internal/errors"
 )
 
 const (
@@ -17,7 +19,9 @@ const (
 
 // Repository defines the Redis-backed voice state store.
 type Repository interface {
+	LockParticipant(ctx context.Context, guildID, userID int64) (context.Context, func(), error)
 	UpsertVoiceState(ctx context.Context, state *VoiceState) error
+	UpdateChannelVoiceState(ctx context.Context, state *VoiceState) error
 	GetVoiceState(ctx context.Context, guildID, userID int64) (*VoiceState, error)
 	DeleteVoiceState(ctx context.Context, guildID, userID int64, channelID int64) error
 	ListChannelVoiceStates(ctx context.Context, guildID, channelID int64) ([]VoiceState, error)
@@ -41,30 +45,77 @@ func channelMembersSetKey(guildID, channelID int64) string {
 	return fmt.Sprintf(channelMembersKey, guildID, channelID)
 }
 
+// LockParticipant serializes voice mutations for a participant across API instances.
+// The operation deadline is shorter than the lease to avoid overlapping updates.
+func (r *redisRepository) LockParticipant(ctx context.Context, guildID, userID int64) (context.Context, func(), error) {
+	operation, cancel := context.WithTimeout(ctx, 10*time.Second)
+	key := voiceStateKey(guildID, userID) + ":lock"
+	owner := uuid.NewString()
+	locked, err := r.rdb.SetNX(operation, key, owner, 30*time.Second).Result()
+	if err != nil {
+		cancel()
+		return nil, nil, errors.NewInternal("could not lock voice participant")
+	}
+	if !locked {
+		cancel()
+		return nil, nil, errors.NewConflict("voice participant is being updated")
+	}
+	return operation, func() {
+		cancel()
+		releaseCtx, releaseCancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		defer releaseCancel()
+		// Release only our own lease, even if the original lease expired.
+		_ = releaseVoiceLockScript.Run(releaseCtx, r.rdb, []string{key}, owner).Err()
+	}, nil
+}
+
+var releaseVoiceLockScript = redis.NewScript(`
+if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end
+return 0
+`)
+
 // UpsertVoiceState persists a VoiceState as a Redis hash and adds the user
 // to the channel member set.
 func (r *redisRepository) UpsertVoiceState(ctx context.Context, state *VoiceState) error {
+	return r.writeVoiceState(ctx, state, false)
+}
+
+// UpdateChannelVoiceState applies a moderation update only if the participant
+// remains in the addressed channel (or the join webhook has yet to arrive).
+func (r *redisRepository) UpdateChannelVoiceState(ctx context.Context, state *VoiceState) error {
+	return r.writeVoiceState(ctx, state, true)
+}
+
+var writeVoiceStateScript = redis.NewScript(`
+local current = redis.call('HGET', KEYS[1], 'channel_id')
+if current and current ~= ARGV[2] then
+ if ARGV[3] == '1' then return 0 end
+ redis.call('SREM', ARGV[4] .. current, ARGV[1])
+end
+redis.call('HSET', KEYS[1], unpack(ARGV, 5))
+redis.call('SADD', KEYS[2], ARGV[1])
+return 1
+`)
+
+func (r *redisRepository) writeVoiceState(ctx context.Context, state *VoiceState, sameChannelOnly bool) error {
 	key := voiceStateKey(state.GuildID, state.UserID)
-
-	fields := map[string]any{
-		"user_id":      strconv.FormatInt(state.UserID, 10),
-		"channel_id":   strconv.FormatInt(state.ChannelID, 10),
-		"guild_id":     strconv.FormatInt(state.GuildID, 10),
-		"self_mute":    boolStr(state.SelfMute),
-		"self_deaf":    boolStr(state.SelfDeaf),
-		"server_mute":  boolStr(state.ServerMute),
-		"server_deaf":  boolStr(state.ServerDeaf),
-		"video":        boolStr(state.Video),
-		"screen_share": boolStr(state.ScreenShare),
-		"joined_at":    state.JoinedAt.Format(time.RFC3339Nano),
+	memberKey := channelMembersSetKey(state.GuildID, state.ChannelID)
+	uid := strconv.FormatInt(state.UserID, 10)
+	cid := strconv.FormatInt(state.ChannelID, 10)
+	gid := strconv.FormatInt(state.GuildID, 10)
+	args := []any{uid, cid, boolStr(sameChannelOnly), fmt.Sprintf("voice:guild:%d:channel:", state.GuildID),
+		"user_id", uid, "channel_id", cid, "guild_id", gid,
+		"self_mute", boolStr(state.SelfMute), "self_deaf", boolStr(state.SelfDeaf),
+		"server_mute", boolStr(state.ServerMute), "server_deaf", boolStr(state.ServerDeaf),
+		"video", boolStr(state.Video), "screen_share", boolStr(state.ScreenShare),
+		"joined_at", state.JoinedAt.Format(time.RFC3339Nano),
 	}
-
-	pipe := r.rdb.Pipeline()
-	pipe.HSet(ctx, key, fields)
-	pipe.SAdd(ctx, channelMembersSetKey(state.GuildID, state.ChannelID), strconv.FormatInt(state.UserID, 10))
-	_, err := pipe.Exec(ctx)
+	written, err := writeVoiceStateScript.Run(ctx, r.rdb, []string{key, memberKey}, args...).Int()
 	if err != nil {
 		return err
+	}
+	if written == 0 {
+		return errors.NewConflict("voice participant changed channels")
 	}
 
 	// Publish to Redis Pub/Sub channel "guild:{guildID}" for real-time gateway propagation
@@ -96,6 +147,13 @@ func (r *redisRepository) GetVoiceState(ctx context.Context, guildID, userID int
 	return unmarshalVoiceState(vals)
 }
 
+var deleteVoiceStateScript = redis.NewScript(`
+redis.call('SREM', KEYS[2], ARGV[1])
+if redis.call('HGET', KEYS[1], 'channel_id') ~= ARGV[2] then return 0 end
+redis.call('DEL', KEYS[1])
+return 1
+`)
+
 // DeleteVoiceState removes the voice state hash, removes the user from the channel member set,
 // and deletes the channel member set key if it becomes empty.
 func (r *redisRepository) DeleteVoiceState(ctx context.Context, guildID, userID int64, channelID int64) error {
@@ -103,17 +161,12 @@ func (r *redisRepository) DeleteVoiceState(ctx context.Context, guildID, userID 
 	memberKey := channelMembersSetKey(guildID, channelID)
 	userIDStr := strconv.FormatInt(userID, 10)
 
-	pipe := r.rdb.Pipeline()
-	pipe.Del(ctx, key)
-	pipe.SRem(ctx, memberKey, userIDStr)
-	_, err := pipe.Exec(ctx)
+	deleted, err := deleteVoiceStateScript.Run(ctx, r.rdb, []string{key, memberKey}, userIDStr, strconv.FormatInt(channelID, 10)).Int()
 	if err != nil {
 		return err
 	}
-
-	card, err := r.rdb.SCard(ctx, memberKey).Result()
-	if err == nil && card == 0 {
-		_ = r.rdb.Del(ctx, memberKey)
+	if deleted == 0 {
+		return nil
 	}
 
 	// Publish to Redis Pub/Sub channel "guild:{guildID}" for real-time gateway propagation of the leave event
@@ -154,14 +207,22 @@ func (r *redisRepository) ListChannelVoiceStates(ctx context.Context, guildID, c
 		if err != nil {
 			continue
 		}
-		if state == nil {
-			// Skip and preserve key without silent mutations
+		if state == nil || state.GuildID != guildID || state.ChannelID != channelID || state.UserID != uid {
+			// Skip stale channel memberships.
 			continue
 		}
 		states = append(states, *state)
 	}
 	return states, nil
 }
+
+var moveVoiceStateScript = redis.NewScript(`
+if redis.call('HGET', KEYS[1], 'channel_id') ~= ARGV[2] then return 0 end
+redis.call('SREM', KEYS[2], ARGV[1])
+redis.call('SADD', KEYS[3], ARGV[1])
+redis.call('HSET', KEYS[1], 'channel_id', ARGV[3])
+return 1
+`)
 
 // MoveVoiceState atomically moves a user between voice channels and cleans up empty sets.
 func (r *redisRepository) MoveVoiceState(ctx context.Context, guildID, userID, srcChannelID, dstChannelID int64) error {
@@ -170,18 +231,12 @@ func (r *redisRepository) MoveVoiceState(ctx context.Context, guildID, userID, s
 	dstMemberKey := channelMembersSetKey(guildID, dstChannelID)
 	userIDStr := strconv.FormatInt(userID, 10)
 
-	pipe := r.rdb.Pipeline()
-	pipe.SRem(ctx, srcMemberKey, userIDStr)
-	pipe.SAdd(ctx, dstMemberKey, userIDStr)
-	pipe.HSet(ctx, key, "channel_id", strconv.FormatInt(dstChannelID, 10))
-	_, err := pipe.Exec(ctx)
+	moved, err := moveVoiceStateScript.Run(ctx, r.rdb, []string{key, srcMemberKey, dstMemberKey}, userIDStr, strconv.FormatInt(srcChannelID, 10), strconv.FormatInt(dstChannelID, 10)).Int()
 	if err != nil {
 		return err
 	}
-
-	card, err := r.rdb.SCard(ctx, srcMemberKey).Result()
-	if err == nil && card == 0 {
-		_ = r.rdb.Del(ctx, srcMemberKey)
+	if moved == 0 {
+		return errors.NewConflict("voice participant changed channels")
 	}
 
 	return nil

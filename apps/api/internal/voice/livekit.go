@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/livekit/protocol/auth"
@@ -13,7 +14,7 @@ import (
 )
 
 const (
-	tokenTTL = 90 * time.Minute // frontend refreshes at 90 - 2 = 88min
+	tokenTTL = 5 * time.Minute // LiveKit refreshes credentials for connected participants.
 )
 
 // LiveKitClient wraps the LiveKit server SDK for room management and token generation.
@@ -48,16 +49,18 @@ func RoomName(guildID, channelID int64) string {
 }
 
 // GenerateToken mints a short-lived LiveKit access token for the given participant.
-func (c *LiveKitClient) GenerateToken(roomName, identity string) (string, error) {
+func (c *LiveKitClient) GenerateToken(roomName, identity string, canSpeak, serverMute, serverDeaf bool) (string, error) {
 	at := auth.NewAccessToken(c.apiKey, c.apiSecret)
+	permission := participantPermissions(canSpeak, serverMute, serverDeaf)
 	grant := &auth.VideoGrant{
 		RoomJoin:             true,
 		Room:                 roomName,
-		CanPublish:           boolPtr(true),
-		CanSubscribe:         boolPtr(true),
-		CanUpdateOwnMetadata: boolPtr(true),
-		CanPublishData:       boolPtr(true),
+		CanPublish:           boolPtr(permission.CanPublish),
+		CanSubscribe:         boolPtr(permission.CanSubscribe),
+		CanUpdateOwnMetadata: boolPtr(permission.CanUpdateMetadata),
+		CanPublishData:       boolPtr(permission.CanPublishData),
 	}
+	grant.SetCanPublishSources(permission.CanPublishSources)
 
 	at.SetVideoGrant(grant).
 		SetIdentity(identity).
@@ -78,17 +81,12 @@ func (c *LiveKitClient) RemoveParticipant(ctx context.Context, roomName, identit
 }
 
 // ApplyParticipantPermissions updates a participant's permissions and metadata on the LiveKit server.
-func (c *LiveKitClient) ApplyParticipantPermissions(ctx context.Context, roomName, identity string, canPublish, canSubscribe, canUpdateMetadata bool, metadata string) error {
+func (c *LiveKitClient) ApplyParticipantPermissions(ctx context.Context, roomName, identity string, permission *lkproto.ParticipantPermission, metadata string) error {
 	_, err := c.roomSvc.UpdateParticipant(ctx, &lkproto.UpdateParticipantRequest{
-		Room:     roomName,
-		Identity: identity,
-		Metadata: metadata,
-		Permission: &lkproto.ParticipantPermission{
-			CanPublish:        canPublish,
-			CanSubscribe:      canSubscribe,
-			CanPublishData:    true,
-			CanUpdateMetadata: canUpdateMetadata,
-		},
+		Room:       roomName,
+		Identity:   identity,
+		Metadata:   metadata,
+		Permission: permission,
 	})
 	return err
 }
@@ -120,3 +118,22 @@ func (c *LiveKitClient) VerifyWebhook(r *http.Request) (*lkproto.WebhookEvent, e
 }
 
 func boolPtr(b bool) *bool { return &b }
+
+// participantPermissions is shared by join tokens and moderation updates.
+func participantPermissions(canSpeak, serverMute, serverDeaf bool) *lkproto.ParticipantPermission {
+	permission := &lkproto.ParticipantPermission{
+		CanPublish:        !serverMute,
+		CanSubscribe:      !serverDeaf,
+		CanUpdateMetadata: !serverDeaf,
+		CanPublishData:    false,
+	}
+	if !canSpeak && !serverMute {
+		permission.CanPublishSources = []lkproto.TrackSource{lkproto.TrackSource_CAMERA, lkproto.TrackSource_SCREEN_SHARE}
+	}
+	return permission
+}
+
+func sameParticipantPermissions(a, b *lkproto.ParticipantPermission) bool {
+	return a.CanPublish == b.CanPublish && a.CanSubscribe == b.CanSubscribe && a.CanUpdateMetadata == b.CanUpdateMetadata &&
+		a.CanPublishData == b.CanPublishData && slices.Equal(a.CanPublishSources, b.CanPublishSources)
+}
