@@ -10,6 +10,9 @@ paths:
   /auth/register:
     post:
       summary: Register a new user
+      description: Browser clients send X-Session-Mode cookie and receive an HTTP-only session cookie without a bearer token. Any previous cookie session is revoked atomically. Native clients receive a bearer token without setting the browser cookie.
+      parameters:
+        - $ref: "#/components/parameters/SessionMode"
       requestBody:
         required: true
         content:
@@ -42,6 +45,9 @@ paths:
   /auth/login:
     post:
       summary: User login
+      description: Browser clients send X-Session-Mode cookie and receive an HTTP-only session cookie without a bearer token. Any previous cookie session is revoked atomically. Native clients receive a bearer token without setting the browser cookie.
+      parameters:
+        - $ref: "#/components/parameters/SessionMode"
       requestBody:
         required: true
         content:
@@ -66,10 +72,12 @@ paths:
 
   /auth/logout:
     post:
-      summary: Revoke the current authenticated session and expire its cookie
-      description: An explicit bearer token identifies the session to revoke. A cookie for another session is preserved.
+      summary: Revoke the current authenticated session
+      description: Cookie clients bind logout to the session ID returned at login. Native clients can revoke their explicit bearer session. Logout does not change the cookie, so delayed responses cannot delete a newer login. A revoked cookie cannot authenticate.
       security:
         - BearerAuth: []
+        - CookieAuth: []
+          SessionBinding: []
       responses:
         '200':
           description: Session revoked successfully
@@ -78,11 +86,33 @@ paths:
         '500':
           description: Session validation or revocation failed
 
+  /auth/session:
+    get:
+      summary: Discover the current public session ID
+      security:
+        - CookieAuth: []
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Public session identity
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [session_id]
+                properties:
+                  session_id:
+                    type: string
+        '401':
+          description: Invalid or expired session
+
   /users/@me:
     get:
       summary: Retrieve current authenticated user profile
       security:
         - BearerAuth: []
+        - CookieAuth: []
+          SessionBinding: []
       responses:
         '200':
           description: Current user profile
@@ -96,6 +126,8 @@ paths:
       summary: List guilds the user belongs to
       security:
         - BearerAuth: []
+        - CookieAuth: []
+          SessionBinding: []
       responses:
         '200':
           description: List of guilds
@@ -111,6 +143,8 @@ paths:
       summary: Create or retrieve a DM conversation channel
       security:
         - BearerAuth: []
+        - CookieAuth: []
+          SessionBinding: []
       requestBody:
         required: true
         content:
@@ -136,6 +170,8 @@ paths:
       summary: Create a new guild
       security:
         - BearerAuth: []
+        - CookieAuth: []
+          SessionBinding: []
       requestBody:
         required: true
         content:
@@ -162,6 +198,8 @@ paths:
       summary: Fetch guild metadata
       security:
         - BearerAuth: []
+        - CookieAuth: []
+          SessionBinding: []
       parameters:
         - name: guildID
           in: path
@@ -181,6 +219,8 @@ paths:
       summary: List members in guild (cursor-based pagination)
       security:
         - BearerAuth: []
+        - CookieAuth: []
+          SessionBinding: []
       parameters:
         - name: guildID
           in: path
@@ -213,6 +253,8 @@ paths:
       summary: Update member settings (nickname, mute status)
       security:
         - BearerAuth: []
+        - CookieAuth: []
+          SessionBinding: []
       parameters:
         - name: guildID
           in: path
@@ -248,6 +290,8 @@ paths:
       summary: Fetch all guild channels
       security:
         - BearerAuth: []
+        - CookieAuth: []
+          SessionBinding: []
       parameters:
         - name: guildID
           in: path
@@ -267,6 +311,8 @@ paths:
       summary: Create a new channel
       security:
         - BearerAuth: []
+        - CookieAuth: []
+          SessionBinding: []
       parameters:
         - name: guildID
           in: path
@@ -305,6 +351,8 @@ paths:
       summary: Fetch channel messages (cursor-based pagination)
       security:
         - BearerAuth: []
+        - CookieAuth: []
+          SessionBinding: []
       parameters:
         - name: channelID
           in: path
@@ -335,6 +383,8 @@ paths:
       summary: Send a message in a channel (DB + Outbox write)
       security:
         - BearerAuth: []
+        - CookieAuth: []
+          SessionBinding: []
       parameters:
         - name: channelID
           in: path
@@ -367,6 +417,8 @@ paths:
       summary: Sync read state of a channel (Redis-first write)
       security:
         - BearerAuth: []
+        - CookieAuth: []
+          SessionBinding: []
       parameters:
         - name: channelID
           in: path
@@ -393,13 +445,36 @@ components:
     BearerAuth:
       type: http
       scheme: bearer
-      bearerFormat: JWT
+      bearerFormat: opaque session token
+    CookieAuth:
+      type: apiKey
+      in: cookie
+      name: session_token
+      description: HTTP-only session cookie. The name is configurable.
+    SessionBinding:
+      type: apiKey
+      in: header
+      name: X-Session-ID
+      description: Public identifier of the authenticated cookie session, required with CookieAuth on protected browser routes.
+  parameters:
+    SessionMode:
+      name: X-Session-Mode
+      in: header
+      required: false
+      schema:
+        type: string
+        enum: [cookie]
+      description: Required for browser login and registration.
   schemas:
     AuthResponse:
       type: object
       properties:
         token:
           type: string
+          description: Returned for native bearer clients only.
+        session_id:
+          type: string
+          description: Public identifier used to bind browser requests to their cookie session.
         user:
           $ref: '#/components/schemas/User'
     User:

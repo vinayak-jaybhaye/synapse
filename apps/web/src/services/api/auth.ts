@@ -2,7 +2,7 @@ import { api } from "../../lib/api";
 import { User, UserGuildDTO } from "../../types";
 
 export interface AuthResponse {
-  token: string;
+  session_id: string;
   user: User;
 }
 
@@ -23,7 +23,7 @@ export const authApi = {
         platform,
         device_name: deviceName,
       },
-      { timeout: 15_000 },
+      { timeout: 15_000, headers: { "X-Session-Mode": "cookie" } },
     );
     return response.data;
   },
@@ -46,7 +46,7 @@ export const authApi = {
         platform,
         device_name: deviceName,
       },
-      { timeout: 15_000 },
+      { timeout: 15_000, headers: { "X-Session-Mode": "cookie" } },
     );
     return response.data;
   },
@@ -56,12 +56,21 @@ export const authApi = {
     return response.data;
   },
 
-  logout: async (token: string | null): Promise<void> => {
+  sessionIdentity: async (): Promise<string> => {
+    const response = await api.get<{ session_id: string }>("/auth/session", { timeout: 10_000 });
+    const sessionId = response.data.session_id;
+    if (typeof sessionId !== "string" || !/^[1-9]\d*$/.test(sessionId)) {
+      throw new Error("Invalid browser session identity");
+    }
+    return sessionId;
+  },
+
+  logout: async (sessionId: string): Promise<void> => {
     await api.post(
       "/auth/logout",
       {},
       {
-        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        headers: { "X-Session-ID": sessionId },
         timeout: 5_000,
       },
     );

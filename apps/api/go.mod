@@ -4,6 +4,8 @@ go 1.26.4
 
 replace github.com/synapse/permissions => ../../packages/permissions
 
+replace github.com/synapse/httpauth => ../../packages/httpauth
+
 require (
 	github.com/DATA-DOG/go-sqlmock v1.5.2
 	github.com/aws/aws-sdk-go-v2 v1.42.0
@@ -18,6 +20,7 @@ require (
 	github.com/livekit/protocol v1.48.1-0.20260624204523-bd5703442db6
 	github.com/livekit/server-sdk-go/v2 v2.16.7
 	github.com/redis/go-redis/v9 v9.21.0
+	github.com/synapse/httpauth v0.0.0
 	github.com/synapse/permissions v0.0.0
 	golang.org/x/crypto v0.53.0
 )

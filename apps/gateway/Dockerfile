@@ -1,6 +1,7 @@
 FROM golang:1.26-alpine AS builder
 WORKDIR /workspace/apps/gateway
 COPY packages/permissions/ /workspace/packages/permissions/
+COPY packages/httpauth/ /workspace/packages/httpauth/
 COPY apps/gateway/go.mod apps/gateway/go.sum ./
 RUN go mod download || true
 COPY apps/gateway/ .

@@ -31,8 +31,8 @@ func (e *InvalidSessionError) Error() string { return e.reason }
 const dummyHash = "$2a$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi"
 
 type SessionService interface {
-	Register(ctx context.Context, req *RegisterRequest, ipAddress string, userAgent string) (*AuthResponse, string, error)
-	Login(ctx context.Context, req *LoginRequest, ipAddress string, userAgent string) (*AuthResponse, string, error)
+	Register(ctx context.Context, req *RegisterRequest, ipAddress string, userAgent string, replacedToken string) (*AuthResponse, string, error)
+	Login(ctx context.Context, req *LoginRequest, ipAddress string, userAgent string, replacedToken string) (*AuthResponse, string, error)
 	ValidateSessionToken(ctx context.Context, token string) (*Session, error)
 
 	ListDevices(ctx context.Context, userID int64) ([]Device, error)
@@ -59,7 +59,7 @@ func NewSessionService(sessionRepo SessionRepository, userRepo UserRepository, c
 	}
 }
 
-func (s *sessionService) Register(ctx context.Context, req *RegisterRequest, ipAddress string, userAgent string) (*AuthResponse, string, error) {
+func (s *sessionService) Register(ctx context.Context, req *RegisterRequest, ipAddress string, userAgent string, replacedToken string) (*AuthResponse, string, error) {
 	hashedPassword, err := HashPassword(req.Password)
 	if err != nil {
 		return nil, "", err
@@ -114,12 +114,13 @@ func (s *sessionService) Register(ctx context.Context, req *RegisterRequest, ipA
 		IPAddress: ipPtr,
 		ExpiresAt: time.Now().Add(sessionTTL),
 	}
-	if err := s.sessionRepo.CreateSession(ctx, session); err != nil {
+	if err := s.createSession(ctx, session, replacedToken); err != nil {
 		return nil, "", err
 	}
 
 	return &AuthResponse{
-		Token: rawToken,
+		Token:     rawToken,
+		SessionID: session.ID,
 		User: UserDTO{
 			ID:          user.ID,
 			Username:    user.Username,
@@ -129,7 +130,7 @@ func (s *sessionService) Register(ctx context.Context, req *RegisterRequest, ipA
 	}, rawToken, nil
 }
 
-func (s *sessionService) Login(ctx context.Context, req *LoginRequest, ipAddress string, userAgent string) (*AuthResponse, string, error) {
+func (s *sessionService) Login(ctx context.Context, req *LoginRequest, ipAddress string, userAgent string, replacedToken string) (*AuthResponse, string, error) {
 	user, err := s.userRepo.GetUserByEmail(ctx, req.Email)
 	if err != nil || user == nil {
 		// Always run bcrypt to prevent user-enumeration via timing difference.
@@ -179,12 +180,13 @@ func (s *sessionService) Login(ctx context.Context, req *LoginRequest, ipAddress
 		IPAddress: ipPtr,
 		ExpiresAt: time.Now().Add(sessionTTL),
 	}
-	if err := s.sessionRepo.CreateSession(ctx, session); err != nil {
+	if err := s.createSession(ctx, session, replacedToken); err != nil {
 		return nil, "", err
 	}
 
 	return &AuthResponse{
-		Token: rawToken,
+		Token:     rawToken,
+		SessionID: session.ID,
 		User: UserDTO{
 			ID:          user.ID,
 			Username:    user.Username,
@@ -193,6 +195,16 @@ func (s *sessionService) Login(ctx context.Context, req *LoginRequest, ipAddress
 			Email:       user.Email,
 		},
 	}, rawToken, nil
+}
+
+// Browser login replaces only the session proven by the incoming cookie.
+// Keep raw credentials out of repository operations.
+func (s *sessionService) createSession(ctx context.Context, session *Session, replacedToken string) error {
+	var replacedTokenHash string
+	if replacedToken != "" {
+		replacedTokenHash = s.hashToken(replacedToken)
+	}
+	return s.sessionRepo.CreateSession(ctx, session, replacedTokenHash)
 }
 
 func (s *sessionService) ValidateSessionToken(ctx context.Context, token string) (*Session, error) {

@@ -2,23 +2,13 @@
 
 import { GatewayConnectionState, GatewayEventHandler, GatewayStateHandler } from "./types";
 import { GatewayEvent, GatewayOps } from "./events";
+import { browserEndpoint } from "../../lib/endpoints";
 
 function getGatewayUrl(): string {
-  let url = process.env.NEXT_PUBLIC_GATEWAY_URL || "ws://localhost:8081/ws";
-  if (
-    typeof window !== "undefined" &&
-    window.location.hostname !== "localhost" &&
-    window.location.hostname !== "127.0.0.1"
-  ) {
-    url = url
-      .replace("localhost", window.location.hostname)
-      .replace("127.0.0.1", window.location.hostname);
-    if (window.location.protocol === "https:") {
-      url = url.replace("ws://", "wss://");
-    }
-  }
-  return url;
+  const endpoint = browserEndpoint(process.env.NEXT_PUBLIC_GATEWAY_URL || "ws://localhost:8081/ws");
+  return endpoint.replace(/^http/, "ws");
 }
+
 const RECONNECT_DELAY_MS = 3000;
 const MAX_RECONNECT_ATTEMPTS = 10;
 const INVALID_SESSION_CLOSE_CODE = 4001;
@@ -29,7 +19,7 @@ const INVALID_SESSION_CLOSE_CODE = 4001;
 export class WebSocketGateway {
   private ws: WebSocket | null = null;
   private _state: GatewayConnectionState = "disconnected";
-  private token: string | null = null;
+  private sessionId: string | null = null;
 
   private eventHandlers: Set<GatewayEventHandler> = new Set();
   private stateHandlers: Set<GatewayStateHandler> = new Set();
@@ -43,10 +33,10 @@ export class WebSocketGateway {
     return this._state;
   }
 
-  connect(token: string): void {
-    if (this.token === token && (this.ws || this.reconnectTimer)) return;
+  connect(sessionId: string): void {
+    if (this.sessionId === sessionId && (this.ws || this.reconnectTimer)) return;
     this.disconnect();
-    this.token = token;
+    this.sessionId = sessionId;
     this.reconnectAttempts = 0;
     this.openConnection();
   }
@@ -60,7 +50,7 @@ export class WebSocketGateway {
     this.reconnectAttempts = MAX_RECONNECT_ATTEMPTS; // prevent auto-reconnect
     const previous = this.ws;
     this.ws = null;
-    this.token = null;
+    this.sessionId = null;
     this.heartbeatIntervalMs = null;
     this.setState("disconnected");
     previous?.close(1000, "user disconnect");
@@ -153,7 +143,7 @@ export class WebSocketGateway {
         // Always IDENTIFY
         this.sendRaw({
           op: "IDENTIFY",
-          d: { token: this.token },
+          d: { session_id: this.sessionId },
         });
         break;
       }
@@ -220,10 +210,10 @@ export class WebSocketGateway {
     }
     const delay = RECONNECT_DELAY_MS * Math.min(this.reconnectAttempts + 1, 5);
     this.reconnectAttempts++;
-    const token = this.token;
+    const sessionId = this.sessionId;
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
-      if (token && this.token === token && !this.ws) this.openConnection();
+      if (sessionId && this.sessionId === sessionId && !this.ws) this.openConnection();
     }, delay);
   }
 

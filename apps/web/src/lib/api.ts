@@ -1,4 +1,5 @@
 import axios, { AxiosError, CanceledError, InternalAxiosRequestConfig } from "axios";
+import { browserEndpoint } from "./endpoints";
 
 // ─── API Error Type ──────────────────────────────────────────────────────────
 
@@ -29,24 +30,29 @@ export function normalizeError(error: unknown): ApiError {
 
 // ─── Axios Instance ──────────────────────────────────────────────────────────
 
+export const BROWSER_SESSION_KEY = "synapse_session_id";
+const ENDED_SESSION_PREFIX = "synapse_session_ended:";
+
+// End a particular public session ID without deleting the shared active
+// marker, which another tab may replace concurrently.
+export function markBrowserSessionEnded(sessionId: string): void {
+  localStorage.setItem(ENDED_SESSION_PREFIX + sessionId, "1");
+}
+
+export function getBrowserSessionId(): string | null {
+  const sessionId = localStorage.getItem(BROWSER_SESSION_KEY);
+  if (!sessionId || localStorage.getItem(ENDED_SESSION_PREFIX + sessionId)) return null;
+  return sessionId;
+}
+
+export function isBrowserSessionStorageKey(key: string | null): boolean {
+  return key === null || key === BROWSER_SESSION_KEY || key.startsWith(ENDED_SESSION_PREFIX);
+}
+
 export function getApiUrl(): string {
-  let url = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080/api";
-  if (!url.endsWith("/v1")) {
-    url = url + "/v1";
-  }
-  if (
-    typeof window !== "undefined" &&
-    window.location.hostname !== "localhost" &&
-    window.location.hostname !== "127.0.0.1"
-  ) {
-    url = url
-      .replace("localhost", window.location.hostname)
-      .replace("127.0.0.1", window.location.hostname);
-    if (window.location.protocol === "https:") {
-      url = url.replace("http://", "https://");
-    }
-  }
-  return url;
+  let url = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080/api").replace(/\/$/, "");
+  if (!url.endsWith("/v1")) url += "/v1";
+  return browserEndpoint(url);
 }
 
 export const api = axios.create({
@@ -59,18 +65,22 @@ export const api = axios.create({
 
 // Bind API requests to the account active in this document. Closing the scope
 // cancels outstanding requests, including responses from a former session.
-let account = { active: false, token: null as string | null, controller: new AbortController() };
+let account = {
+  active: false,
+  sessionId: null as string | null,
+  controller: new AbortController(),
+};
 let invalidSessionHandler: (() => void) | undefined;
 
 export function closeAccountRequests(): void {
   account.controller.abort();
-  account = { active: false, token: null, controller: new AbortController() };
+  account = { active: false, sessionId: null, controller: new AbortController() };
 }
 
-export function openAccountRequests(token: string | null): void {
+export function openAccountRequests(sessionId: string): void {
   closeAccountRequests();
   account.active = true;
-  account.token = token;
+  account.sessionId = sessionId;
 }
 
 export function getAccountSignal(): AbortSignal {
@@ -84,7 +94,12 @@ export function setInvalidSessionHandler(handler: () => void): void {
 type AccountRequestConfig = InternalAxiosRequestConfig & { accountSignal?: AbortSignal };
 
 function isAuthEndpoint(url?: string): boolean {
-  return url === "/auth/login" || url === "/auth/register" || url === "/auth/logout";
+  return (
+    url === "/auth/login" ||
+    url === "/auth/register" ||
+    url === "/auth/logout" ||
+    url === "/auth/session"
+  );
 }
 
 function canceledAccountRequest(): CanceledError<unknown> {
@@ -92,9 +107,9 @@ function canceledAccountRequest(): CanceledError<unknown> {
 }
 
 function accountMatchesBrowser(): boolean {
-  const storedToken = localStorage.getItem("synapse_token");
-  const loggedIn = localStorage.getItem("synapse_logged_in") === "true";
-  return account.active && account.token === storedToken && (!!storedToken || loggedIn);
+  return (
+    account.active && account.sessionId !== null && account.sessionId === getBrowserSessionId()
+  );
 }
 
 api.interceptors.request.use((config: AccountRequestConfig) => {
@@ -103,11 +118,12 @@ api.interceptors.request.use((config: AccountRequestConfig) => {
 
   if (!isAuthEndpoint(config.url)) {
     // Storage can change before another tab's storage event is delivered. Do
-    // not attach its new token to requests originating from the old account.
+    // not let requests from the old account use the new cookie. The server
+    // independently checks the session ID against the authenticated cookie.
     if (!accountMatchesBrowser()) {
       throw canceledAccountRequest();
     }
-    if (account.token) config.headers.Authorization = `Bearer ${account.token}`;
+    config.headers.set("X-Session-ID", account.sessionId);
   }
   const signal = getAccountSignal();
   config.accountSignal = signal;
@@ -134,7 +150,14 @@ api.interceptors.response.use(
     ) {
       return Promise.reject(canceledAccountRequest());
     }
-    if (error.response?.status === 401 && !isAuthEndpoint(config?.url) && account.active) {
+    const sessionMismatch =
+      error.response?.status === 409 &&
+      (error.response.data as { code?: string } | undefined)?.code === "SESSION_MISMATCH";
+    if (
+      (error.response?.status === 401 || sessionMismatch) &&
+      !isAuthEndpoint(config?.url) &&
+      account.active
+    ) {
       invalidSessionHandler?.();
     }
     return Promise.reject(error);

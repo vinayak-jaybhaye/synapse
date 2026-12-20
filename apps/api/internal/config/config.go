@@ -4,8 +4,9 @@ import (
 	"fmt"
 	"os"
 	"strconv"
-	"strings"
 	"time"
+
+	"github.com/synapse/httpauth"
 )
 
 type Config struct {
@@ -149,15 +150,9 @@ func LoadConfig() (*Config, error) {
 		}
 	}
 
-	allowedOriginsStr := os.Getenv("ALLOWED_ORIGINS")
-	allowedOrigins := make(map[string]bool)
-	if allowedOriginsStr != "" {
-		for _, o := range strings.Split(allowedOriginsStr, ",") {
-			allowedOrigins[strings.TrimSpace(o)] = true
-		}
-	} else {
-		allowedOrigins["http://localhost:3000"] = true
-		allowedOrigins["http://127.0.0.1:3000"] = true
+	allowedOrigins, err := httpauth.ParseAllowedOrigins(os.Getenv("ALLOWED_ORIGINS"))
+	if err != nil {
+		return nil, err
 	}
 
 	awsAccessKeyID := os.Getenv("AWS_ACCESS_KEY_ID")

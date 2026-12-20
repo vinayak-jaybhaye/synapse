@@ -40,7 +40,7 @@ type SessionRepository interface {
 	RevokeDevice(ctx context.Context, userID int64, deviceID int64) error
 
 	// Session operations
-	CreateSession(ctx context.Context, s *Session) error
+	CreateSession(ctx context.Context, s *Session, replacedTokenHash string) error
 	GetSessionByHash(ctx context.Context, tokenHash string) (*Session, error)
 	GetSessionByID(ctx context.Context, id int64) (*Session, error)
 	ListSessions(ctx context.Context, userID int64) ([]SessionResponse, error)

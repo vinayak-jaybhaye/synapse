@@ -88,10 +88,16 @@ func (m *mockSessionRepo) RevokeDevice(ctx context.Context, userID int64, device
 	return nil
 }
 
-func (m *mockSessionRepo) CreateSession(ctx context.Context, s *Session) error {
+func (m *mockSessionRepo) CreateSession(ctx context.Context, s *Session, replacedTokenHash string) error {
 	s.ID = int64(len(m.sessions) + 1)
 	s.CreatedAt = time.Now()
 	s.LastUsedAt = time.Now()
+	for _, previous := range m.sessions {
+		if replacedTokenHash != "" && previous.TokenHash == replacedTokenHash && previous.RevokedAt == nil {
+			now := time.Now()
+			previous.RevokedAt = &now
+		}
+	}
 	m.sessions[s.ID] = s
 	return nil
 }
@@ -231,7 +237,7 @@ func TestSessionService(t *testing.T) {
 			DeviceName: nil,
 		}
 
-		resp, token, err := svc.Login(ctx, req, "127.0.0.1", "Mozilla/5.0")
+		resp, token, err := svc.Login(ctx, req, "127.0.0.1", "Mozilla/5.0", "")
 		if err != nil {
 			t.Fatalf("Expected login to succeed, got %v", err)
 		}
@@ -263,7 +269,7 @@ func TestSessionService(t *testing.T) {
 			TokenHash: svc.(*sessionService).hashToken("expired-token"),
 			ExpiresAt: time.Now().Add(-1 * time.Hour),
 		}
-		_ = sessionRepo.CreateSession(ctx, expiredSession)
+		_ = sessionRepo.CreateSession(ctx, expiredSession, "")
 
 		_, err := svc.ValidateSessionToken(ctx, "expired-token")
 		if err == nil || err.Error() != "session expired" {
@@ -281,7 +287,7 @@ func TestSessionService(t *testing.T) {
 		}
 		now := time.Now()
 		revokedSession.RevokedAt = &now
-		_ = sessionRepo.CreateSession(ctx, revokedSession)
+		_ = sessionRepo.CreateSession(ctx, revokedSession, "")
 
 		_, err := svc.ValidateSessionToken(ctx, "revoked-token")
 		if err == nil || err.Error() != "session revoked" {
@@ -298,7 +304,7 @@ func TestSessionService(t *testing.T) {
 			Platform:   "web",
 			DeviceName: nil,
 		}
-		_, token, _ := svc.Login(ctx, loginReq, "127.0.0.1", "Mozilla/5.0")
+		_, token, _ := svc.Login(ctx, loginReq, "127.0.0.1", "Mozilla/5.0", "")
 
 		session, err := svc.ValidateSessionToken(ctx, token)
 		if err != nil {
@@ -336,7 +342,7 @@ func TestSessionService(t *testing.T) {
 			Platform:   "web",
 			DeviceName: nil,
 		}
-		_, _, _ = svc.Login(ctx, loginReq, "127.0.0.1", "Mozilla/5.0")
+		_, _, _ = svc.Login(ctx, loginReq, "127.0.0.1", "Mozilla/5.0", "")
 
 		// Query lists for user1 (tester)
 		devices, _ := svc.ListDevices(ctx, user.ID)
@@ -362,7 +368,7 @@ func TestSessionService(t *testing.T) {
 			DeviceID: "device-la1",
 			Platform: "web",
 		}
-		_, token1, _ := svc.Login(ctx, req1, "127.0.0.1", "Mozilla/5.0")
+		_, token1, _ := svc.Login(ctx, req1, "127.0.0.1", "Mozilla/5.0", "")
 
 		req2 := &LoginRequest{
 			Email:    "tester@example.com",
@@ -370,7 +376,7 @@ func TestSessionService(t *testing.T) {
 			DeviceID: "device-la2",
 			Platform: "web",
 		}
-		_, token2, _ := svc.Login(ctx, req2, "127.0.0.1", "Mozilla/5.0")
+		_, token2, _ := svc.Login(ctx, req2, "127.0.0.1", "Mozilla/5.0", "")
 
 		// Call logout all
 		err := svc.LogoutAll(ctx, user.ID)
@@ -426,7 +432,7 @@ func TestSecurityCases(t *testing.T) {
 			Password: "password123",
 			DeviceID: "d",
 			Platform: "web",
-		}, "127.0.0.1", "Mozilla/5.0")
+		}, "127.0.0.1", "Mozilla/5.0", "")
 		if err != ErrInvalidCredentials {
 			t.Errorf("Expected ErrInvalidCredentials, got %v", err)
 		}
@@ -438,7 +444,7 @@ func TestSecurityCases(t *testing.T) {
 			Password: "wrongpassword",
 			DeviceID: "d",
 			Platform: "web",
-		}, "127.0.0.1", "Mozilla/5.0")
+		}, "127.0.0.1", "Mozilla/5.0", "")
 		if err != ErrInvalidCredentials {
 			t.Errorf("Expected ErrInvalidCredentials, got %v", err)
 		}
@@ -451,7 +457,7 @@ func TestSecurityCases(t *testing.T) {
 			Password: "password123",
 			DeviceID: "user1-device",
 			Platform: "web",
-		}, "127.0.0.1", "Mozilla/5.0")
+		}, "127.0.0.1", "Mozilla/5.0", "")
 
 		devices, _ := sessionRepo.ListDevices(ctx, user.ID)
 		if len(devices) == 0 {
@@ -473,7 +479,7 @@ func TestSecurityCases(t *testing.T) {
 			Password: "password123",
 			DeviceID: "user1-device-sess",
 			Platform: "web",
-		}, "127.0.0.1", "Mozilla/5.0")
+		}, "127.0.0.1", "Mozilla/5.0", "")
 
 		var user1SessionID int64
 		for _, s := range sessionRepo.sessions {
@@ -499,7 +505,7 @@ func TestSecurityCases(t *testing.T) {
 			Password: "password123",
 			DeviceID: "device-for-revoke-sec",
 			Platform: "web",
-		}, "127.0.0.1", "Mozilla/5.0")
+		}, "127.0.0.1", "Mozilla/5.0", "")
 
 		// Confirm valid before revoke
 		session, err := svc.ValidateSessionToken(ctx, token)
@@ -522,7 +528,7 @@ func TestSecurityCases(t *testing.T) {
 			Password: "password123",
 			DeviceID: "device-reactivation-test",
 			Platform: "web",
-		}, "10.0.0.1", "Mozilla/5.0")
+		}, "10.0.0.1", "Mozilla/5.0", "")
 
 		firstSession, _ := svc.ValidateSessionToken(ctx, firstToken)
 		_ = svc.RevokeDevice(ctx, user.ID, firstSession.DeviceID)
@@ -539,7 +545,7 @@ func TestSecurityCases(t *testing.T) {
 			Password: "password123",
 			DeviceID: "device-reactivation-test",
 			Platform: "web",
-		}, "10.0.0.2", "Mozilla/5.0")
+		}, "10.0.0.2", "Mozilla/5.0", "")
 		if err != nil {
 			t.Fatalf("Expected re-login from revoked device to succeed, got: %v", err)
 		}
@@ -574,4 +580,65 @@ func TestSecurityCases(t *testing.T) {
 			t.Error("ErrDeviceNotFound and ErrInvalidCredentials must be distinct")
 		}
 	})
+}
+
+func TestBrowserSessionReplacementRevokesOnlyProvenCookie(t *testing.T) {
+	ctx := context.Background()
+	userRepo := NewMemoryUserRepository()
+	sessionRepo := newMockSessionRepo()
+	svc := NewSessionService(sessionRepo, userRepo, &config.Config{SessionTTL: time.Hour})
+	req := func(email string) *RegisterRequest {
+		return &RegisterRequest{Username: email, Email: email, Password: "password123", DeviceID: "browser-device", Platform: "web"}
+	}
+	_, oldToken, err := svc.Register(ctx, req("first@example.test"), "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, otherToken, err := svc.Login(ctx, &LoginRequest{Email: "first@example.test", Password: "password123", DeviceID: "other-device", Platform: "web"}, "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Failed credentials cannot revoke the current browser cookie.
+	_, _, err = svc.Login(ctx, &LoginRequest{Email: "first@example.test", Password: "wrong", DeviceID: "browser-device", Platform: "web"}, "", "", oldToken)
+	if err != ErrInvalidCredentials {
+		t.Fatalf("unexpected login error: %v", err)
+	}
+	if _, err := svc.ValidateSessionToken(ctx, oldToken); err != nil {
+		t.Fatal("failed login revoked valid cookie")
+	}
+
+	// Registration replaces the old account's cookie without touching its
+	// other device. A later successful login replaces the new cookie as well.
+	_, registeredToken, err := svc.Register(ctx, req("second@example.test"), "", "", oldToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ValidateSessionToken(ctx, oldToken); err == nil {
+		t.Fatal("registration left old cookie valid")
+	}
+	_, newToken, err := svc.Login(ctx, &LoginRequest{Email: "first@example.test", Password: "password123", DeviceID: "browser-device", Platform: "web"}, "", "", registeredToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ValidateSessionToken(ctx, registeredToken); err == nil {
+		t.Fatal("login left replaced cookie valid")
+	}
+	for _, token := range []string{otherToken, newToken} {
+		if _, err := svc.ValidateSessionToken(ctx, token); err != nil {
+			t.Fatalf("unaffected or new session invalid: %v", err)
+		}
+	}
+	// Login after logout works even though the browser still has its revoked
+	// HTTP-only cookie.
+	if err := svc.Logout(ctx, newToken); err != nil {
+		t.Fatal(err)
+	}
+	_, nextToken, err := svc.Login(ctx, &LoginRequest{Email: "first@example.test", Password: "password123", DeviceID: "browser-device", Platform: "web"}, "", "", newToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ValidateSessionToken(ctx, nextToken); err != nil {
+		t.Fatal(err)
+	}
 }

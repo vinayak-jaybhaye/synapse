@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"log"
 	"os"
+
+	"github.com/synapse/httpauth"
 )
 
 // Config holds all environmental configuration variables needed by the Gateway.
@@ -18,6 +20,7 @@ type Config struct {
 	DBName            string // PostgreSQL database name.
 	DBSSLMode         string // PostgreSQL SSL mode setting.
 	SessionCookieName string // Cookie key name holding the session token.
+	AllowedOrigins    map[string]bool
 }
 
 // requireEnv fetches the environment variable or calls log.Fatalf to fail fast if missing.
@@ -32,6 +35,10 @@ func requireEnv(key string) string {
 // Load reads config variables from the environment.
 // It fails fast (exits the application) if any required variable is missing.
 func Load() *Config {
+	allowedOrigins, err := httpauth.ParseAllowedOrigins(os.Getenv("ALLOWED_ORIGINS"))
+	if err != nil {
+		log.Fatal(err)
+	}
 	return &Config{
 		Port:              requireEnv("GATEWAY_PORT"),
 		RedisHost:         requireEnv("REDIS_HOST"),
@@ -43,6 +50,7 @@ func Load() *Config {
 		DBName:            requireEnv("POSTGRES_DB"),
 		DBSSLMode:         requireEnv("POSTGRES_SSLMODE"),
 		SessionCookieName: requireEnv("SESSION_COOKIE_NAME"),
+		AllowedOrigins:    allowedOrigins,
 	}
 }
 

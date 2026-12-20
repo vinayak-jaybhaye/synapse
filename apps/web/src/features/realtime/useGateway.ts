@@ -38,17 +38,17 @@ type InfiniteMessagesData = { pages: Message[][] };
 export function useGateway() {
   const queryClient = useQueryClient();
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
-  const token = useAuthStore((s) => s.token);
+  const sessionId = useAuthStore((s) => s.sessionId);
   const handlerRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
-    if (!isAuthenticated || !token) {
+    if (!isAuthenticated || !sessionId) {
       gateway.disconnect();
       return;
     }
 
     const signal = getAccountSignal();
-    gateway.connect(token);
+    gateway.connect(sessionId);
 
     // Reset hydration state on connect/reconnect
     const unsubscribeState = gateway.onStateChange((state) => {
@@ -443,5 +443,5 @@ export function useGateway() {
       unsubscribeState();
       gateway.disconnect();
     };
-  }, [isAuthenticated, token, queryClient]);
+  }, [isAuthenticated, sessionId, queryClient]);
 }

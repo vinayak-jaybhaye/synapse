@@ -6,7 +6,8 @@ import { Message, Attachment } from "../../types";
 import { File, Download, Maximize2 } from "lucide-react";
 import MediaViewerModal from "./MediaViewerModal";
 import CustomVideoPlayer from "./CustomVideoPlayer";
-import { api } from "../../lib/api";
+import { getApiUrl } from "../../lib/api";
+import { useAuthStore } from "../../store/auth-store";
 import { useMembers } from "../../services/query/useMembers";
 import { useGuildStore } from "../../store/guild-store";
 
@@ -139,8 +140,8 @@ function MediaAttachment({
   isVideo: boolean;
   channelId: string;
 }) {
-  const token = localStorage.getItem("synapse_token");
-  const url = `${api.defaults.baseURL}/channels/${channelId}/attachments/${attachment.id}?token=${token}`;
+  const sessionId = useAuthStore((s) => s.sessionId);
+  const url = `${getApiUrl()}/channels/${channelId}/attachments/${attachment.id}?session_id=${encodeURIComponent(sessionId ?? "")}`;
   const [isViewerOpen, setIsViewerOpen] = useState(false);
 
   if (isVideo) {
@@ -200,10 +201,11 @@ function FileAttachment({ attachment, channelId }: { attachment: Attachment; cha
     return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + " " + sizes[i];
   };
 
+  const sessionId = useAuthStore((s) => s.sessionId);
   const handleDownload = () => {
-    const token = localStorage.getItem("synapse_token");
-    const downloadUrl = `${api.defaults.baseURL}/channels/${channelId}/attachments/${attachment.id}?token=${token}`;
-    window.open(downloadUrl, "_blank");
+    if (!sessionId) return;
+    const downloadUrl = `${getApiUrl()}/channels/${channelId}/attachments/${attachment.id}?session_id=${encodeURIComponent(sessionId)}`;
+    window.open(downloadUrl, "_blank", "noopener,noreferrer");
   };
 
   return (

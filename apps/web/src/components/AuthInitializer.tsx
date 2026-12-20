@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { isBrowserSessionStorageKey } from "../lib/api";
 import { useAuthStore } from "../store/auth-store";
 import { useUIStore } from "../store/ui-store";
 
@@ -15,11 +16,7 @@ export default function AuthInitializer() {
 
     const onStorage = (event: StorageEvent) => {
       if (event.storageArea !== localStorage) return;
-      if (
-        event.key === "synapse_token" ||
-        event.key === "synapse_logged_in" ||
-        event.key === null
-      ) {
+      if (isBrowserSessionStorageKey(event.key)) {
         useAuthStore.getState().syncBrowserSession();
       }
     };

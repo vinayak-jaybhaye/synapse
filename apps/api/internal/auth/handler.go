@@ -9,6 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/synapse/api/internal/config"
 	apierrors "github.com/synapse/api/internal/errors"
+	"github.com/synapse/httpauth"
 )
 
 type AuthHandler struct {
@@ -25,6 +26,46 @@ func NewAuthHandler(svc AuthService, sessSvc SessionService, cfg *config.Config)
 	}
 }
 
+// Browser login and registration require a non-simple request from a trusted
+// origin (enforced by CORS middleware). JSON-only native clients can still use
+// bearer authentication without browser cookies.
+func authRequestMode(c *gin.Context) (cookieMode bool, ok bool) {
+	if c.ContentType() != "application/json" {
+		c.JSON(http.StatusUnsupportedMediaType, gin.H{"error": "application/json required"})
+		return false, false
+	}
+	mode := c.GetHeader(httpauth.SessionModeHeader)
+	if mode != "" && mode != httpauth.CookieMode {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid session mode"})
+		return false, false
+	}
+	if (c.GetHeader("Origin") != "" || c.GetHeader("Sec-Fetch-Site") != "") && mode != httpauth.CookieMode {
+		c.JSON(http.StatusForbidden, gin.H{"error": "browser session mode required"})
+		return false, false
+	}
+	c.Header("Cache-Control", "no-store")
+	return mode == httpauth.CookieMode, true
+}
+
+// The existing cookie is proof of the specific session being replaced.
+// A native bearer login does not change browser cookies.
+func (h *AuthHandler) replacedCookie(c *gin.Context, cookieMode bool) string {
+	if !cookieMode {
+		return ""
+	}
+	token, _ := c.Cookie(h.cfg.SessionCookieName)
+	return token
+}
+
+func (h *AuthHandler) finishAuthentication(c *gin.Context, status int, resp *AuthResponse, rawToken string, cookieMode bool) {
+	if cookieMode {
+		c.SetSameSite(http.SameSiteLaxMode)
+		c.SetCookie(h.cfg.SessionCookieName, rawToken, int(h.cfg.SessionTTL.Seconds()), "/", "", h.cfg.SessionCookieSecure, true)
+		resp.Token = ""
+	}
+	c.JSON(status, resp)
+}
+
 // @Summary Register
 // @Description Register a new user account with session cookies
 // @Tags auth
@@ -37,6 +78,10 @@ func NewAuthHandler(svc AuthService, sessSvc SessionService, cfg *config.Config)
 // @Failure 500 {object} map[string]string
 // @Router /auth/register [post]
 func (h *AuthHandler) Register(c *gin.Context) {
+	cookieMode, ok := authRequestMode(c)
+	if !ok {
+		return
+	}
 	var req RegisterRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
@@ -46,7 +91,7 @@ func (h *AuthHandler) Register(c *gin.Context) {
 	ipAddress := c.ClientIP()
 	userAgent := c.GetHeader("User-Agent")
 
-	resp, rawToken, err := h.sessSvc.Register(c.Request.Context(), &req, ipAddress, userAgent)
+	resp, rawToken, err := h.sessSvc.Register(c.Request.Context(), &req, ipAddress, userAgent, h.replacedCookie(c, cookieMode))
 	if err != nil {
 		if errors.Is(err, ErrUserExists) {
 			c.JSON(http.StatusConflict, gin.H{"error": "user with this email already exists"})
@@ -56,19 +101,7 @@ func (h *AuthHandler) Register(c *gin.Context) {
 		return
 	}
 
-	// Set session cookie
-	c.SetSameSite(http.SameSiteLaxMode)
-	c.SetCookie(
-		h.cfg.SessionCookieName,
-		rawToken,
-		int(h.cfg.SessionTTL.Seconds()),
-		"/",
-		"",
-		h.cfg.SessionCookieSecure,
-		true,
-	)
-
-	c.JSON(http.StatusCreated, resp)
+	h.finishAuthentication(c, http.StatusCreated, resp, rawToken, cookieMode)
 }
 
 // @Summary Login
@@ -82,6 +115,10 @@ func (h *AuthHandler) Register(c *gin.Context) {
 // @Failure 401 {object} map[string]string
 // @Router /auth/login [post]
 func (h *AuthHandler) Login(c *gin.Context) {
+	cookieMode, ok := authRequestMode(c)
+	if !ok {
+		return
+	}
 	var req LoginRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
@@ -91,25 +128,18 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	ipAddress := c.ClientIP()
 	userAgent := c.GetHeader("User-Agent")
 
-	resp, rawToken, err := h.sessSvc.Login(c.Request.Context(), &req, ipAddress, userAgent)
+	resp, rawToken, err := h.sessSvc.Login(c.Request.Context(), &req, ipAddress, userAgent, h.replacedCookie(c, cookieMode))
 	if err != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": ErrInvalidCredentials.Error()})
+		if errors.Is(err, ErrInvalidCredentials) {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": ErrInvalidCredentials.Error()})
+		} else {
+			slog.Error("failed to create login session", "err", err)
+			apierrors.HandleError(c, apierrors.NewInternal("Unable to create session"))
+		}
 		return
 	}
 
-	// Set session cookie
-	c.SetSameSite(http.SameSiteLaxMode)
-	c.SetCookie(
-		h.cfg.SessionCookieName,
-		rawToken,
-		int(h.cfg.SessionTTL.Seconds()),
-		"/",
-		"",
-		h.cfg.SessionCookieSecure,
-		true,
-	)
-
-	c.JSON(http.StatusOK, resp)
+	h.finishAuthentication(c, http.StatusOK, resp, rawToken, cookieMode)
 }
 
 // @Summary Me
@@ -143,6 +173,12 @@ func (h *AuthHandler) Me(c *gin.Context) {
 	c.JSON(http.StatusOK, user)
 }
 
+// SessionIdentity lets a browser discover the public ID of its current cookie
+// session during migration from older clients. It never returns a credential.
+func (h *AuthHandler) SessionIdentity(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{"session_id": strconv.FormatInt(c.GetInt64("session_id"), 10)})
+}
+
 // POST /auth/logout (current session only)
 func (h *AuthHandler) Logout(c *gin.Context) {
 	userID, sessionID := c.GetInt64("user_id"), c.GetInt64("session_id")
@@ -159,20 +195,10 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 		return
 	}
 
-	// Expire only the cookie belonging to the authenticated session. An
-	// explicit bearer logout may race with a new login from another tab.
-	if c.GetBool("clear_session_cookie") {
-		c.SetSameSite(http.SameSiteLaxMode)
-		c.SetCookie(
-			h.cfg.SessionCookieName,
-			"",
-			-1,
-			"/",
-			"",
-			h.cfg.SessionCookieSecure,
-			true,
-		)
-	}
+	// Revocation invalidates the cookie credential. A logout response cannot
+	// conditionally expire a cookie by value: it may arrive after a newer
+	// login and delete that login's cookie instead. Leave cookie replacement
+	// to successful authentication; revoked cookies cannot authenticate.
 
 	c.JSON(http.StatusOK, gin.H{"message": "successfully logged out"})
 }
@@ -196,17 +222,8 @@ func (h *AuthHandler) LogoutAll(c *gin.Context) {
 		return
 	}
 
-	// Clear session cookie
-	c.SetSameSite(http.SameSiteLaxMode)
-	c.SetCookie(
-		h.cfg.SessionCookieName,
-		"",
-		-1,
-		"/",
-		"",
-		h.cfg.SessionCookieSecure,
-		true,
-	)
+	// As with single-session logout, avoid modifying the shared cookie in
+	// a response that may arrive after a successful new login.
 
 	c.JSON(http.StatusOK, gin.H{"message": "successfully logged out from all devices"})
 }

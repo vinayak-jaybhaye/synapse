@@ -22,8 +22,9 @@ type LoginRequest struct {
 }
 
 type AuthResponse struct {
-	Token string  `json:"token,omitempty"`
-	User  UserDTO `json:"user"`
+	Token     string  `json:"token,omitempty"`
+	SessionID int64   `json:"session_id,string"`
+	User      UserDTO `json:"user"`
 }
 
 type UserDTO struct {

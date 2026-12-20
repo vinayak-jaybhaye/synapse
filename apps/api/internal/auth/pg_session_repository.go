@@ -265,7 +265,7 @@ func (r *pgSessionRepository) RevokeDevice(ctx context.Context, userID int64, de
 	return tx.Commit()
 }
 
-func (r *pgSessionRepository) CreateSession(ctx context.Context, s *Session) error {
+func (r *pgSessionRepository) CreateSession(ctx context.Context, s *Session, replacedTokenHash string) error {
 	s.ID = snowflake.GenerateID()
 	s.CreatedAt = time.Now()
 	s.LastUsedAt = time.Now()
@@ -290,13 +290,47 @@ func (r *pgSessionRepository) CreateSession(ctx context.Context, s *Session) err
 		FOR UPDATE OF d
 		RETURNING user_id
 	`
-	err := r.db.QueryRowContext(ctx, query,
+	// Normal bearer session creation needs only the insertion statement.
+	// Cookie replacement must commit the new session, old revocation and
+	// gateway invalidation together. Lock the new device before session rows
+	// to maintain the lock order used by device revocation.
+	var tx *sql.Tx
+	queryRow := r.db.QueryRowContext
+	if replacedTokenHash != "" {
+		var err error
+		tx, err = r.db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		queryRow = tx.QueryRowContext
+	}
+	err := queryRow(ctx, query,
 		s.ID, s.DeviceID, s.TokenHash, ip, s.CreatedAt, s.LastUsedAt, s.ExpiresAt,
 	).Scan(&s.UserID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("active device %d not found when creating session", s.DeviceID)
 	}
-	return err
+	if err != nil || tx == nil {
+		return err
+	}
+
+	var replacedUserID int64
+	err = tx.QueryRowContext(ctx, `
+		UPDATE sessions
+		SET revoked_at = NOW()
+		WHERE token_hash = $1 AND revoked_at IS NULL
+		RETURNING user_id
+	`, replacedTokenHash).Scan(&replacedUserID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if err == nil {
+		if err := insertSessionInvalidation(ctx, tx, replacedUserID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (r *pgSessionRepository) GetSessionByHash(ctx context.Context, tokenHash string) (*Session, error) {

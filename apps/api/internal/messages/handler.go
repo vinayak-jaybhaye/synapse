@@ -351,7 +351,7 @@ func (h *Handler) GenerateAttachmentUploadURL(c *gin.Context) {
 // @Tags messages
 // @Param channelID path string true "Channel Snowflake ID"
 // @Param attachmentID path string true "Attachment Snowflake ID"
-// @Param token query string false "JWT Auth Token (fallback for query-based auth)"
+// @Param session_id query string false "Public browser session ID (cookie binding)"
 // @Success 302 {string} string "Redirects to AWS S3 presigned URL"
 // @Failure 400 {object} errors.APIError
 // @Failure 401 {object} errors.APIError

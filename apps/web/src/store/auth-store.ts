@@ -1,8 +1,12 @@
 import { create } from "zustand";
 import { authApi } from "../services/api/auth";
+import { withAuthTransition } from "../lib/auth-transition";
 import {
+  BROWSER_SESSION_KEY,
   closeAccountRequests,
   getAccountSignal,
+  getBrowserSessionId,
+  markBrowserSessionEnded,
   normalizeError,
   openAccountRequests,
   setInvalidSessionHandler,
@@ -20,7 +24,7 @@ import { useUIStore } from "./ui-store";
 
 interface AuthState {
   user: User | null;
-  token: string | null;
+  sessionId: string | null;
   isAuthenticated: boolean;
   isLoading: boolean;
   isLoggingOut: boolean;
@@ -49,11 +53,13 @@ function getOrCreateDeviceID(): string {
   return deviceId;
 }
 
-function clearStoredSession(token: string | null): void {
-  // Another tab may already have established a different account.
-  if (localStorage.getItem("synapse_token") !== token) return;
-  localStorage.removeItem("synapse_logged_in");
+function removeLegacyCredentials(): boolean {
+  const hadSession =
+    localStorage.getItem("synapse_logged_in") === "true" ||
+    localStorage.getItem("synapse_token") !== null;
   localStorage.removeItem("synapse_token");
+  localStorage.removeItem("synapse_logged_in");
+  return hadSession;
 }
 
 function resetAccountState(): Promise<void> {
@@ -119,49 +125,43 @@ function returnToLanding(message?: string): void {
 let logoutPromise: Promise<void> | null = null;
 let initialized = false;
 
-// Authentication responses set or expire a cookie shared by every tab. On
-// supported origins, serialize these requests so an older response cannot
-// overwrite or expire the cookie created by a newer login.
-async function withAuthTransition<T>(work: () => Promise<T>): Promise<T> {
-  if (typeof navigator !== "undefined" && navigator.locks) {
-    return await navigator.locks.request("synapse-auth-transition", work);
-  }
-  return work();
-}
-
 export const useAuthStore = create<AuthState>((set, get) => {
   function endAccount(keepStorage = false) {
-    const token = get().token;
+    const sessionId = get().sessionId;
     closeAccountRequests();
     set((state) => ({
       user: null,
-      token: null,
+      sessionId: null,
       isAuthenticated: false,
       isLoading: false,
       sessionVersion: state.sessionVersion + 1,
       error: null,
     }));
-    if (!keepStorage) clearStoredSession(token);
+    if (!keepStorage && sessionId) markBrowserSessionEnded(sessionId);
     return resetAccountState();
   }
 
-  async function authenticate(request: () => Promise<{ user: User; token: string }>) {
+  async function authenticate(request: () => Promise<{ user: User; session_id: string }>) {
     if (get().isLoading || get().isLoggingOut) return;
     set({ isLoading: true, error: null });
     const signal = getAccountSignal();
     try {
       await withAuthTransition(async () => {
         if (signal.aborted) return;
-        const { user, token } = await request();
+        const { user, session_id: sessionId } = await request();
         if (signal.aborted) return;
-        const sessionToken = token || null;
-        if (sessionToken) localStorage.setItem("synapse_token", sessionToken);
-        else localStorage.removeItem("synapse_token");
-        localStorage.setItem("synapse_logged_in", "true");
-        openAccountRequests(sessionToken);
+        // Confirm the HTTP-only cookie was accepted for this browser before
+        // exposing account state or connecting to the gateway.
+        if ((await authApi.sessionIdentity()) !== sessionId) {
+          throw new Error("Browser session could not be established");
+        }
+        if (signal.aborted) return;
+        localStorage.setItem(BROWSER_SESSION_KEY, sessionId);
+        removeLegacyCredentials();
+        openAccountRequests(sessionId);
         void resetAccountState();
         set((state) => ({
-          token: sessionToken,
+          sessionId,
           user,
           isAuthenticated: true,
           isLoading: false,
@@ -176,7 +176,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
 
   return {
     user: null,
-    token: null,
+    sessionId: null,
     isAuthenticated: false,
     isLoading: false,
     isLoggingOut: false,
@@ -197,27 +197,22 @@ export const useAuthStore = create<AuthState>((set, get) => {
 
     logout: () => {
       if (logoutPromise) return logoutPromise;
-      const { token, isAuthenticated, isLoggingOut } = get();
-      if (!isAuthenticated || isLoggingOut) return Promise.resolve();
+      const { sessionId, isAuthenticated, isLoggingOut } = get();
+      if (!sessionId || !isAuthenticated || isLoggingOut) return Promise.resolve();
 
       set({ isLoggingOut: true });
-      const voiceDisconnected = endAccount(true);
+      const voiceDisconnected = endAccount();
       set({ isLoading: true });
       const signal = getAccountSignal();
       logoutPromise = (async () => {
         let message: string | undefined;
         try {
           await withAuthTransition(async () => {
-            if (token === null && localStorage.getItem("synapse_token") !== null) {
-              // A legacy cookie-only session has no bearer credential with
-              // which to revoke the old account after another tab signs in.
-              throw new Error("Browser session changed");
-            }
-            clearStoredSession(token);
-            await authApi.logout(token);
+            // Always send the originally captured public ID. If the
+            // cookie has changed, the server cannot revoke the newer login.
+            await authApi.logout(sessionId);
           });
         } catch (error) {
-          clearStoredSession(token);
           // An already-invalid session requires no further revocation.
           if (normalizeError(error).status !== 401) {
             message = "Signed out locally, but server session revocation could not be confirmed.";
@@ -245,11 +240,9 @@ export const useAuthStore = create<AuthState>((set, get) => {
       // A logout already in progress has its own captured credentials. Let it
       // finish before navigating to any new session another tab created.
       if (get().isLoggingOut) return;
-      const token = localStorage.getItem("synapse_token");
-      const hasSession = !!token || localStorage.getItem("synapse_logged_in") === "true";
+      const sessionId = getBrowserSessionId();
       const state = get();
-      if (token === state.token && hasSession === (state.isAuthenticated || state.isLoading))
-        return;
+      if (sessionId === state.sessionId) return;
       // Leave shared storage alone when a different tab created the new session.
       void endAccount(true);
       set({ isLoggingOut: false });
@@ -287,11 +280,31 @@ export const useAuthStore = create<AuthState>((set, get) => {
     initAuth: async () => {
       if (typeof window === "undefined" || initialized) return;
       initialized = true;
-      const token = localStorage.getItem("synapse_token");
-      const loggedIn = localStorage.getItem("synapse_logged_in") === "true";
-      if (!loggedIn && !token) return;
-      openAccountRequests(token);
-      set({ token, isLoading: true });
+      const hadLegacySession = removeLegacyCredentials();
+      let sessionId = getBrowserSessionId();
+      if (!sessionId && !hadLegacySession) return;
+
+      set({ isLoading: true });
+      if (!sessionId) {
+        // Older versions kept a bearer token in storage. Remove it regardless
+        // of the result, and recover only through the existing HTTP-only cookie.
+        const signal = getAccountSignal();
+        try {
+          sessionId = await withAuthTransition(async () => {
+            const current = getBrowserSessionId();
+            if (current) return current;
+            const discovered = await authApi.sessionIdentity();
+            if (!signal.aborted) localStorage.setItem(BROWSER_SESSION_KEY, discovered);
+            return discovered;
+          });
+        } catch (error) {
+          if (!signal.aborted) set({ isLoading: false, error: normalizeError(error).message });
+          return;
+        }
+        if (signal.aborted) return;
+      }
+      openAccountRequests(sessionId);
+      set({ sessionId });
       await get().fetchMe();
     },
   };

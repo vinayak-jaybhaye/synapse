@@ -26,7 +26,7 @@ func TestLogoutRevokesAuthenticatedSession(t *testing.T) {
 	first := &Session{UserID: 1, DeviceID: device.ID, TokenHash: hash("current"), ExpiresAt: time.Now().Add(time.Hour)}
 	other := &Session{UserID: 1, DeviceID: device.ID, TokenHash: hash("other"), ExpiresAt: time.Now().Add(time.Hour)}
 	for _, session := range []*Session{first, other} {
-		if err := repo.CreateSession(ctx, session); err != nil {
+		if err := repo.CreateSession(ctx, session, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -36,7 +36,6 @@ func TestLogoutRevokesAuthenticatedSession(t *testing.T) {
 	c.Request = httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
 	c.Set("user_id", int64(1))
 	c.Set("session_id", first.ID)
-	c.Set("clear_session_cookie", true)
 	handler.Logout(c)
 	if response.Code != http.StatusOK {
 		t.Fatalf("logout status %d: %s", response.Code, response.Body.String())
@@ -48,8 +47,8 @@ func TestLogoutRevokesAuthenticatedSession(t *testing.T) {
 		t.Fatalf("another session was affected: %v", err)
 	}
 	cookies := response.Result().Cookies()
-	if len(cookies) != 1 || cookies[0].Name != cfg.SessionCookieName || cookies[0].MaxAge >= 0 || !cookies[0].HttpOnly || !cookies[0].Secure {
-		t.Fatal("logout did not expire the secure session cookie")
+	if len(cookies) != 0 {
+		t.Fatal("logout changed the shared session cookie")
 	}
 }
 
@@ -79,13 +78,12 @@ func TestLogoutRevocationErrors(t *testing.T) {
 			c.Request = httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
 			c.Set("user_id", int64(1))
 			c.Set("session_id", int64(2))
-			c.Set("clear_session_cookie", true)
 			h.Logout(c)
 			if response.Code != tc.want {
 				t.Fatalf("status %d, want %d", response.Code, tc.want)
 			}
-			if (len(response.Result().Cookies()) > 0) != (tc.want == http.StatusOK) {
-				t.Fatal("session cookie was cleared despite failed revocation, or not cleared on success")
+			if len(response.Result().Cookies()) != 0 {
+				t.Fatal("logout response changed the shared session cookie")
 			}
 		})
 	}
@@ -99,7 +97,6 @@ func TestBearerLogoutPreservesUnrelatedCookie(t *testing.T) {
 	c.Request = httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
 	c.Set("user_id", int64(1))
 	c.Set("session_id", int64(2))
-	c.Set("clear_session_cookie", false)
 	h.Logout(c)
 	if response.Code != http.StatusOK || len(response.Result().Cookies()) != 0 {
 		t.Fatal("bearer logout cleared an unrelated or absent cookie")

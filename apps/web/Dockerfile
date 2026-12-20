@@ -7,6 +7,12 @@ RUN corepack enable && corepack prepare pnpm@latest --activate
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN pnpm install --ignore-scripts
 COPY . .
+ARG NEXT_PUBLIC_API_URL=http://localhost:8080/api/v1
+ARG NEXT_PUBLIC_GATEWAY_URL=ws://localhost:8081/ws
+ARG NEXT_PUBLIC_S3_URL=http://localhost:4566/synapse-bucket
+ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
+ENV NEXT_PUBLIC_GATEWAY_URL=$NEXT_PUBLIC_GATEWAY_URL
+ENV NEXT_PUBLIC_S3_URL=$NEXT_PUBLIC_S3_URL
 RUN pnpm run build
 
 FROM node:22-alpine

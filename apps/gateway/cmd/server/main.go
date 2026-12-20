@@ -55,7 +55,7 @@ func main() {
 	// HTTP routes
 	mux := http.NewServeMux()
 	mux.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
-		websocket.ServeWS(hub, db, rdb, cfg.SessionCookieName, w, r)
+		websocket.ServeWS(hub, db, rdb, cfg.SessionCookieName, cfg.AllowedOrigins, w, r)
 	})
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)

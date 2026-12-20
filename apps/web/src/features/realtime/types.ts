@@ -13,8 +13,8 @@ export interface IGateway {
   /** Current connection state */
   readonly state: GatewayConnectionState;
 
-  /** Connect to the gateway with an auth token */
-  connect(token: string): void;
+  /** Connect using the session cookie and expected public session ID */
+  connect(sessionId: string): void;
 
   /** Gracefully disconnect */
   disconnect(): void;

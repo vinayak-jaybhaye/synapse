@@ -68,43 +68,40 @@ type Client struct {
 	closeOnce         sync.Once
 	session           atomic.Pointer[gtwauth.Session]
 	lastHeartbeat     time.Time
-	userID            int64               // Authenticated user ID (0 if unauthorized).
-	connID            string              // Unique random UUID for this specific connection.
-	channelIDs        []int64             // List of channel IDs the user is currently subscribed to.
-	guildIDs          []int64             // List of guild IDs the user is currently subscribed to.
-	db                *sql.DB             // Postgres connection pool.
-	rdb               *redis.Client       // Redis connection pool.
-	cookieToken       string              // Cached cookie token fallback.
+	userID            int64         // Authenticated user ID (0 if unauthorized).
+	connID            string        // Unique random UUID for this specific connection.
+	channelIDs        []int64       // List of channel IDs the user is currently subscribed to.
+	guildIDs          []int64       // List of guild IDs the user is currently subscribed to.
+	db                *sql.DB       // Postgres connection pool.
+	rdb               *redis.Client // Redis connection pool.
+	cookieToken       string        // Session cookie captured at upgrade.
+	browserClient     bool
 	lastTyping        map[int64]time.Time // Throttling tracker for typing events per channel.
 	lastTypingAttempt time.Time           // Bounds authorization lookups across channels.
 	lastPresenceReq   map[int64]time.Time // Throttling tracker for REQUEST_GUILD_PRESENCE per guild.
 }
 
-var upgrader = websocket.Upgrader{
-	ReadBufferSize:  1024,
-	WriteBufferSize: 1024,
-	CheckOrigin: func(r *http.Request) bool {
-		// TODO: SECURITY - Restrict origins in production to prevent Cross-Site WebSocket Hijacking (CSWSH)
-		return true
-	},
-}
-
 // ServeWS upgrades an HTTP connection to WebSocket and starts read/write pumps.
-func ServeWS(hub *Hub, db *sql.DB, rdb *redis.Client, cookieName string, w http.ResponseWriter, r *http.Request) {
+// Browsers always supply an Origin; origin-less native clients can authenticate
+// using explicit credentials in IDENTIFY.
+func ServeWS(hub *Hub, db *sql.DB, rdb *redis.Client, cookieName string, allowedOrigins map[string]bool, w http.ResponseWriter, r *http.Request) {
+	origin := r.Header.Get("Origin")
+	upgrader := websocket.Upgrader{
+		ReadBufferSize:  1024,
+		WriteBufferSize: 1024,
+		CheckOrigin: func(r *http.Request) bool {
+			return origin == "" || (origin != "null" && allowedOrigins[origin])
+		},
+	}
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		slog.Error("gateway: websocket upgrade failed", "err", err)
 		return
 	}
 
-	// Extract session token from cookie
 	var cookieToken string
-	cookie, err := r.Cookie(cookieName)
-	if err == nil && cookie.Value != "" {
+	if cookie, err := r.Cookie(cookieName); err == nil {
 		cookieToken = cookie.Value
-	} else {
-		// Fallback to query param
-		cookieToken = r.URL.Query().Get("token")
 	}
 
 	client := &Client{
@@ -115,6 +112,7 @@ func ServeWS(hub *Hub, db *sql.DB, rdb *redis.Client, cookieName string, w http.
 		db:              db,
 		rdb:             rdb,
 		cookieToken:     cookieToken,
+		browserClient:   origin != "",
 		connID:          uuid.NewString(),
 		lastTyping:      make(map[int64]time.Time),
 		lastPresenceReq: make(map[int64]time.Time),
@@ -336,20 +334,33 @@ func (c *Client) handleIdentify(data json.RawMessage) {
 	}
 
 	var payload struct {
-		Token string `json:"token"`
+		Token     string `json:"token"`
+		SessionID string `json:"session_id"`
 	}
 	if err := json.Unmarshal(data, &payload); err != nil {
 		return
 	}
 
 	token := payload.Token
-	if token == "" {
+	if c.browserClient {
+		if payload.Token != "" || payload.SessionID == "" {
+			c.closeWithCode(websocket.ClosePolicyViolation, "cookie session identification required")
+			return
+		}
 		token = c.cookieToken
+	} else if token != "" && c.cookieToken != "" && c.cookieToken != token {
+		c.closeWithCode(websocket.ClosePolicyViolation, "conflicting session credentials")
+		return
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	session, err := gtwauth.ValidateSession(ctx, c.db, token)
+	// An old tab can reconnect after a different login has replaced its cookie.
+	// Keep the connection scoped to the public session ID that tab expects.
+	if err == nil && payload.SessionID != "" && payload.SessionID != strconv.FormatInt(session.ID, 10) {
+		err = gtwauth.ErrInvalidSession
+	}
 	if err == nil {
 		// Resolve and register atomically with permission and session reconciliation.
 		err = c.hub.register(ctx, c, session)

@@ -49,11 +49,16 @@ func SetupRoutes(
 		authGroup.POST("/register", authHandler.Register)
 		authGroup.POST("/login", authHandler.Login)
 	}
-	v1.POST("/auth/logout", middleware.LogoutSessionMiddleware(sessionService, cfg.SessionCookieName), authHandler.Logout)
+	v1.POST("/auth/logout", middleware.LogoutSessionMiddleware(sessionService, cfg.SessionCookieName), middleware.RequireSessionBinding, authHandler.Logout)
+	// Discovery is read-only and returns the cookie session's public ID.
+	v1.GET("/auth/session", middleware.SessionMiddleware(sessionService, cfg.SessionCookieName), authHandler.SessionIdentity)
+	// HTML media elements cannot set custom headers; bind the read-only download
+	// to the public session ID without including the authentication token in URLs.
+	v1.GET("/channels/:channelID/attachments/:attachmentID", middleware.SessionMiddleware(sessionService, cfg.SessionCookieName), middleware.RequireAttachmentSessionBinding, messageHandler.DownloadAttachment)
 
 	// Protected Routes Group
 	protected := v1.Group("/")
-	protected.Use(middleware.SessionMiddleware(sessionService, cfg.SessionCookieName))
+	protected.Use(middleware.SessionMiddleware(sessionService, cfg.SessionCookieName), middleware.RequireSessionBinding)
 	{
 		// Session & Device Management
 		protected.POST("/auth/logout-all", authHandler.LogoutAll)
@@ -134,7 +139,6 @@ func SetupRoutes(
 		protected.DELETE("/channels/:channelID/messages/:messageID", messageHandler.DeleteMessage)
 		protected.POST("/channels/:channelID/read", messageHandler.SyncReadState)
 		protected.POST("/channels/:channelID/attachments/upload-url", messageHandler.GenerateAttachmentUploadURL)
-		protected.GET("/channels/:channelID/attachments/:attachmentID", messageHandler.DownloadAttachment)
 
 		// Reactions
 		protected.PUT("/channels/:channelID/messages/:messageID/reactions/:emoji", messageHandler.PutReaction)

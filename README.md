@@ -32,6 +32,7 @@ Synapse is a scalable real-time communication platform supporting authentication
 - `apps/relay/` — Go Outbox Relay worker
 - `apps/web/` — Next.js web application
 - `packages/permissions/` — Shared Go permission types and resolution engine
+- `packages/httpauth/` — Shared browser origin and session header configuration
 - `docs/` — Architecture and service documentation
 
 ## Development Workflow
@@ -58,6 +59,14 @@ make gateway   # WebSocket Gateway
 make relay     # Outbox Relay
 make web       # Next.js web client
 ```
+
+## Browser authentication
+
+The web client uses a host-only HTTP-only session cookie. Keep the API and gateway on the frontend's hostname (different ports are supported in development). In production, terminate HTTPS on that hostname and route `/api/v1/*` to the API and `/ws` to the WebSocket gateway, including WebSocket upgrade headers.
+
+Set `ALLOWED_ORIGINS` to the exact frontend origin or comma-separated origins on every API and gateway instance. For LAN development, set `HOST_IP` to the LAN address and use the matching frontend origin. Use `SESSION_COOKIE_SECURE=false` only for local HTTP development. Production requires `SESSION_COOKIE_SECURE=true`.
+
+Native API clients can continue using bearer tokens without setting a browser cookie. Browser requests use the cookie and a public `X-Session-ID` binding header. Browser login and registration send `X-Session-Mode: cookie` and receive no bearer token. Existing browser installations remove legacy stored tokens on startup and recover through a valid session cookie, or require sign-in again. Browser login and registration revoke the previous cookie session atomically. Logout revokes the authenticated session and leaves the now-invalid cookie until expiry or the next login, avoiding delayed logout responses that could delete a newer login cookie.
 
 ## Other Commands
 ```sh
