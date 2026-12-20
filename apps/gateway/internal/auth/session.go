@@ -9,14 +9,23 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/lib/pq"
 )
 
 var ErrInvalidSession = errors.New("invalid session")
 
+type Session struct {
+	ID        int64
+	UserID    int64
+	DeviceID  int64
+	ExpiresAt time.Time
+}
+
 // ValidateSession validates the client's token when they connect to the gateway.
-func ValidateSession(ctx context.Context, db *sql.DB, token string) (int64, error) {
+func ValidateSession(ctx context.Context, db *sql.DB, token string) (Session, error) {
 	if token == "" {
-		return 0, ErrInvalidSession
+		return Session{}, ErrInvalidSession
 	}
 	// 1. Hash the incoming token
 	// Session tokens are stored in the database as SHA-256 hashes for security.
@@ -26,33 +35,32 @@ func ValidateSession(ctx context.Context, db *sql.DB, token string) (int64, erro
 
 	// 2. Retrieve session and device status
 	query := `
-		SELECT s.user_id, s.expires_at, s.revoked_at, d.status
+		SELECT s.id, s.user_id, s.device_id, s.expires_at, s.revoked_at, d.status
 		FROM sessions s
-		INNER JOIN devices d ON s.device_id = d.id
+		INNER JOIN devices d ON s.device_id = d.id AND s.user_id = d.user_id
 		WHERE s.token_hash = $1
 	`
-	var userID int64
-	var expiresAt time.Time
+	var session Session
 	var revokedAt *time.Time
 	var deviceStatus string
 
-	err := db.QueryRowContext(ctx, query, tokenHash).Scan(&userID, &expiresAt, &revokedAt, &deviceStatus)
+	err := db.QueryRowContext(ctx, query, tokenHash).Scan(&session.ID, &session.UserID, &session.DeviceID, &session.ExpiresAt, &revokedAt, &deviceStatus)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return 0, fmt.Errorf("%w: session not found", ErrInvalidSession)
+			return Session{}, fmt.Errorf("%w: session not found", ErrInvalidSession)
 		}
-		return 0, err
+		return Session{}, err
 	}
 
 	// 3. Validation checks
 	if revokedAt != nil {
-		return 0, fmt.Errorf("%w: session revoked", ErrInvalidSession)
+		return Session{}, fmt.Errorf("%w: session revoked", ErrInvalidSession)
 	}
-	if time.Now().After(expiresAt) {
-		return 0, fmt.Errorf("%w: session expired", ErrInvalidSession)
+	if !time.Now().Before(session.ExpiresAt) {
+		return Session{}, fmt.Errorf("%w: session expired", ErrInvalidSession)
 	}
-	if deviceStatus == "REVOKED" {
-		return 0, fmt.Errorf("%w: device revoked", ErrInvalidSession)
+	if deviceStatus != "ACTIVE" {
+		return Session{}, fmt.Errorf("%w: device revoked", ErrInvalidSession)
 	}
 
 	// 4. Update session and device activity timestamps in the database
@@ -71,5 +79,30 @@ func ValidateSession(ctx context.Context, db *sql.DB, token string) (int64, erro
 		WHERE id = (SELECT device_id FROM sessions WHERE token_hash = $1) AND last_seen_at < NOW() - INTERVAL '5 minutes'
 	`, tokenHash)
 
-	return userID, nil
+	return session, nil
+}
+
+// ActiveSessions returns only existing, unexpired sessions on active devices.
+// Missing IDs are invalid credentials; query failures are reported separately.
+func ActiveSessions(ctx context.Context, db *sql.DB, ids []int64) (map[int64]Session, error) {
+	rows, err := db.QueryContext(ctx, `
+		SELECT s.id, s.user_id, s.device_id, s.expires_at
+		FROM sessions s
+		JOIN devices d ON s.device_id = d.id AND s.user_id = d.user_id
+		WHERE s.id = ANY($1) AND s.revoked_at IS NULL
+		  AND s.expires_at > (NOW() AT TIME ZONE 'UTC') AND d.status = 'ACTIVE'
+	`, pq.Array(ids))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	active := make(map[int64]Session)
+	for rows.Next() {
+		var session Session
+		if err := rows.Scan(&session.ID, &session.UserID, &session.DeviceID, &session.ExpiresAt); err != nil {
+			return nil, err
+		}
+		active[session.ID] = session
+	}
+	return active, rows.Err()
 }

@@ -71,6 +71,7 @@ func TestTypingStartChecksCurrentAuthorization(t *testing.T) {
 			recorder := &typingPublishRecorder{}
 			client.rdb.AddHook(recorder)
 
+			expectActiveSessions(mock, 1)
 			expectation := mock.ExpectQuery(regexp.QuoteMeta(typingPermissionRowsQuery)).WithArgs("{1}", int64(100))
 			if tc.queryError != nil {
 				expectation.WillReturnError(tc.queryError)
@@ -144,6 +145,7 @@ func TestTypingStartThrottlesAcrossChannels(t *testing.T) {
 	client.db = db
 	client.lastTyping = map[int64]time.Time{300: time.Now().Add(-typingChannelInterval)}
 	// A denied authorization still uses the connection-wide query allowance.
+	expectActiveSessions(mock, 1)
 	mock.ExpectQuery(regexp.QuoteMeta(typingPermissionRowsQuery)).WithArgs("{1}", int64(100)).WillReturnRows(snapshotRows())
 	client.handleTypingStart(json.RawMessage(`{"channel_id":"100"}`))
 	if len(client.lastTyping) != 1 || client.lastTyping[100].IsZero() {
@@ -154,6 +156,7 @@ func TestTypingStartThrottlesAcrossChannels(t *testing.T) {
 		t.Fatal("connection-wide throttle allowed a new authorization attempt")
 	}
 	client.lastTypingAttempt = time.Now().Add(-typingConnectionInterval)
+	expectActiveSessions(mock, 1)
 	mock.ExpectQuery(regexp.QuoteMeta(typingPermissionRowsQuery)).WithArgs("{1}", int64(200)).WillReturnRows(snapshotRows())
 	client.handleTypingStart(json.RawMessage(`{"channel_id":"200"}`))
 	if client.lastTyping[200].IsZero() {
@@ -173,14 +176,16 @@ func TestTypingStartDropsWhenRouteChangesDuringAuthorization(t *testing.T) {
 		{"suspended route", func(client *Client) {
 			client.hub.mu.Lock()
 			defer client.hub.mu.Unlock()
-			client.hub.revalidating[client] = make(chan struct{})
+			client.hub.beginRevalidationLocked(client)
 			client.hub.detachLocked(client)
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var client *Client
 			db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherFunc(func(expected, actual string) error {
-				tc.change(client)
+				if expected == regexp.QuoteMeta(typingPermissionRowsQuery) {
+					tc.change(client)
+				}
 				return sqlmock.QueryMatcherRegexp.Match(expected, actual)
 			})))
 			if err != nil {
@@ -191,6 +196,7 @@ func TestTypingStartDropsWhenRouteChangesDuringAuthorization(t *testing.T) {
 			client.db = db
 			client.lastTyping = make(map[int64]time.Time)
 			viewAndSend := int64(permissions.VIEW_CHANNEL | permissions.SEND_MESSAGES)
+			expectActiveSessions(mock, 1)
 			mock.ExpectQuery(regexp.QuoteMeta(typingPermissionRowsQuery)).WithArgs("{1}", int64(100)).
 				WillReturnRows(snapshotRows().AddRow(1, 456, 100, false, viewAndSend, 0, 0, 0, 0))
 			// Redis is nil deliberately. A concurrent close or suspension must
@@ -200,5 +206,53 @@ func TestTypingStartDropsWhenRouteChangesDuringAuthorization(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func TestRevokedSessionCannotPublishTyping(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	client := testClient(NewHub(db), 1, []int64{100}, nil)
+	client.db = db
+	client.lastTyping = make(map[int64]time.Time)
+	mock.ExpectQuery("SELECT s.id, s.user_id, s.device_id, s.expires_at").WithArgs("{1}").WillReturnRows(activeSessionRows())
+	client.handleTypingStart(json.RawMessage(`{"channel_id":"100"}`))
+	if client.isOpen() {
+		t.Fatal("revoked connection was not closed")
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestEstablishedConnectionRejectsRepeatedIdentify(t *testing.T) {
+	hub := NewHub(nil)
+	client := testClient(hub, 1, []int64{100}, nil)
+	client.handleMessage([]byte(`{"op":"IDENTIFY","d":{"token":"different-token"}}`))
+	if client.isOpen() || hub.canDeliver(client, outboundFrame{channelID: 100}) {
+		t.Fatal("repeated identify did not close the existing connection")
+	}
+}
+
+func TestIdleConnectionExpiresAtSessionDeadline(t *testing.T) {
+	hub := NewHub(nil)
+	client := testClient(hub, 1, nil, nil)
+	session := testSession(1)
+	session.ExpiresAt = time.Now().Add(20 * time.Millisecond)
+	client.session.Store(&session)
+	go client.expireSession(session)
+	select {
+	case <-client.done:
+		if time.Now().Before(session.ExpiresAt) {
+			t.Fatal("connection closed before session expiry")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("idle connection stayed open past session expiry")
+	}
+	if hub.canDeliver(client, outboundFrame{}) {
+		t.Fatal("expired session can receive queued events")
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/synapse/api/internal/events"
 	"github.com/synapse/api/internal/snowflake"
 )
 
@@ -34,6 +35,7 @@ func (r *pgSessionRepository) UpsertDevice(ctx context.Context, d *Device) error
 		SELECT id, user_id, device_id, device_name, platform, push_token, is_trusted, status, first_seen_at, last_seen_at, revoked_at
 		FROM devices
 		WHERE user_id = $1 AND device_id = $2
+		FOR UPDATE
 	`
 	err = tx.QueryRowContext(ctx, query, d.UserID, d.DeviceID).Scan(
 		&existing.ID, &existing.UserID, &existing.DeviceID, &existing.DeviceName, &existing.Platform,
@@ -231,8 +233,8 @@ func (r *pgSessionRepository) RevokeDevice(ctx context.Context, userID int64, de
 	// Update device status
 	res, err := tx.ExecContext(ctx, `
 		UPDATE devices
-		SET status = 'REVOKED', revoked_at = NOW()
-		WHERE id = $1 AND user_id = $2 AND status != 'REVOKED'
+		SET status = 'REVOKED', revoked_at = COALESCE(revoked_at, NOW())
+		WHERE id = $1 AND user_id = $2
 	`, deviceID, userID)
 	if err != nil {
 		return err
@@ -244,16 +246,7 @@ func (r *pgSessionRepository) RevokeDevice(ctx context.Context, userID int64, de
 	}
 
 	if rows == 0 {
-		// Check if it already exists but is revoked, or if it doesn't belong to the user
-		var exists bool
-		err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM devices WHERE id = $1 AND user_id = $2)", deviceID, userID).Scan(&exists)
-		if err != nil {
-			return err
-		}
-		if !exists {
-			return sql.ErrNoRows
-		}
-		// If it's already revoked, we still proceed to clean up sessions
+		return sql.ErrNoRows
 	}
 
 	// Cascade revoke active sessions
@@ -266,6 +259,9 @@ func (r *pgSessionRepository) RevokeDevice(ctx context.Context, userID int64, de
 		return err
 	}
 
+	if err := insertSessionInvalidation(ctx, tx, userID); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
@@ -273,6 +269,8 @@ func (r *pgSessionRepository) CreateSession(ctx context.Context, s *Session) err
 	s.ID = snowflake.GenerateID()
 	s.CreatedAt = time.Now()
 	s.LastUsedAt = time.Now()
+	// expires_at is a timestamp without time zone, stored as UTC.
+	s.ExpiresAt = s.ExpiresAt.UTC()
 
 	var ip sql.NullString
 	if s.IPAddress != nil {
@@ -282,18 +280,21 @@ func (r *pgSessionRepository) CreateSession(ctx context.Context, s *Session) err
 	// Derive user_id from the devices row rather than trusting the caller-supplied value.
 	// This prevents sessions.user_id from ever diverging from devices.user_id.
 	// RETURNING user_id writes the authoritative value back into the struct.
+	// Lock the active device through insertion so a concurrent device revocation
+	// either cascades to this session or prevents its creation.
 	query := `
 		INSERT INTO sessions (id, user_id, device_id, token_hash, ip_address, created_at, last_used_at, expires_at, revoked_at)
 		SELECT $1, d.user_id, $2, $3, $4, $5, $6, $7, NULL
 		FROM devices d
-		WHERE d.id = $2
+		WHERE d.id = $2 AND d.status = 'ACTIVE'
+		FOR UPDATE OF d
 		RETURNING user_id
 	`
 	err := r.db.QueryRowContext(ctx, query,
 		s.ID, s.DeviceID, s.TokenHash, ip, s.CreatedAt, s.LastUsedAt, s.ExpiresAt,
 	).Scan(&s.UserID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("device %d not found when creating session", s.DeviceID)
+		return fmt.Errorf("active device %d not found when creating session", s.DeviceID)
 	}
 	return err
 }
@@ -415,8 +416,23 @@ func (r *pgSessionRepository) ListSessions(ctx context.Context, userID int64) ([
 	return sessions, nil
 }
 
+// Record revocations and their gateway invalidation in the same transaction.
+func insertSessionInvalidation(ctx context.Context, tx *sql.Tx, userID int64) error {
+	payload := []byte(fmt.Sprintf(`{"user_id":"%d"}`, userID))
+	_, err := tx.ExecContext(ctx, `
+		INSERT INTO outbox_events (id, aggregate_type, aggregate_id, event_type, payload, status, partition_key)
+		VALUES ($1, 'user', $2, $3, $4, 0, $5)
+	`, snowflake.GenerateID(), userID, events.UserSessionsInvalidated, payload, int16(userID%16))
+	return err
+}
+
 func (r *pgSessionRepository) RevokeSession(ctx context.Context, userID int64, sessionID int64) error {
-	res, err := r.db.ExecContext(ctx, `
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, `
 		UPDATE sessions
 		SET revoked_at = NOW()
 		WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL
@@ -424,32 +440,49 @@ func (r *pgSessionRepository) RevokeSession(ctx context.Context, userID int64, s
 	if err != nil {
 		return err
 	}
-
 	rows, err := res.RowsAffected()
 	if err != nil {
 		return err
 	}
-
 	if rows == 0 {
 		var exists bool
-		err := r.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sessions WHERE id = $1 AND user_id = $2)", sessionID, userID).Scan(&exists)
+		err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sessions WHERE id = $1 AND user_id = $2)", sessionID, userID).Scan(&exists)
 		if err != nil {
 			return err
 		}
 		if !exists {
 			return sql.ErrNoRows
 		}
+	} else if err := insertSessionInvalidation(ctx, tx, userID); err != nil {
+		return err
 	}
-	return nil
+	return tx.Commit()
 }
 
 func (r *pgSessionRepository) RevokeAllSessions(ctx context.Context, userID int64) error {
-	_, err := r.db.ExecContext(ctx, `
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, `
 		UPDATE sessions
 		SET revoked_at = NOW()
 		WHERE user_id = $1 AND revoked_at IS NULL
 	`, userID)
-	return err
+	if err != nil {
+		return err
+	}
+	rows, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if rows > 0 {
+		if err := insertSessionInvalidation(ctx, tx, userID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (r *pgSessionRepository) UpdateSessionActivity(ctx context.Context, sessionID int64, lastUsedAt time.Time) error {

@@ -23,11 +23,12 @@ const (
 	GuildRoleUpdate = "GUILD_ROLE_UPDATE"
 	GuildRoleDelete = "GUILD_ROLE_DELETE"
 
-	UserUpdate       = "USER_UPDATE"
-	UserDMCreate     = "USER_DM_CREATE"
-	UserBlockAdd     = "USER_BLOCK_ADD"
-	UserBlockRemove  = "USER_BLOCK_REMOVE"
-	VoiceStateUpdate = "VOICE_STATE_UPDATE"
+	UserSessionsInvalidated = "USER_SESSIONS_INVALIDATED"
+	UserUpdate              = "USER_UPDATE"
+	UserDMCreate            = "USER_DM_CREATE"
+	UserBlockAdd            = "USER_BLOCK_ADD"
+	UserBlockRemove         = "USER_BLOCK_REMOVE"
+	VoiceStateUpdate        = "VOICE_STATE_UPDATE"
 
 	NotificationCreated = "NOTIFICATION_CREATED"
 	NotificationUpdated = "NOTIFICATION_UPDATED"

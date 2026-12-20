@@ -23,7 +23,8 @@ type eventHub interface {
 	ReconcileUsers(context.Context, int64, []int64)
 	BroadcastToChannel(context.Context, int64, []byte)
 	BroadcastToGuild(context.Context, int64, []byte)
-	BroadcastToUser(int64, []byte)
+	BroadcastToUser(context.Context, int64, []byte)
+	ReconcileSessions(context.Context, int64)
 	BroadcastMemberPresence(context.Context, int64, int64)
 }
 
@@ -159,6 +160,10 @@ func (s *Subscriber) handleMessage(ctx context.Context, msg *redis.Message) {
 		}
 		s.hub.BroadcastToGuild(ctx, aggregateID, payload)
 	case "user":
+		if env.Type == "USER_SESSIONS_INVALIDATED" {
+			s.hub.ReconcileSessions(ctx, aggregateID)
+			return
+		}
 		if env.Type == "USER_DM_CREATE" {
 			var data struct {
 				ChannelID int64 `json:"channel_id,string"`
@@ -171,9 +176,9 @@ func (s *Subscriber) handleMessage(ctx context.Context, msg *redis.Message) {
 			}
 			return
 		}
-		s.hub.BroadcastToUser(aggregateID, payload)
+		s.hub.BroadcastToUser(ctx, aggregateID, payload)
 	case "notification":
-		s.hub.BroadcastToUser(aggregateID, payload)
+		s.hub.BroadcastToUser(ctx, aggregateID, payload)
 	}
 }
 

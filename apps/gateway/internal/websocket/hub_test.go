@@ -5,20 +5,47 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	gtwauth "github.com/synapse/gateway/internal/auth"
 	"github.com/synapse/permissions"
 )
 
 func testClient(hub *Hub, userID int64, channels, guilds []int64) *Client {
 	client := &Client{hub: hub, userID: userID, send: make(chan outboundFrame, 16), done: make(chan struct{})}
+	session := testSession(userID)
+	client.session.Store(&session)
 	hub.mu.Lock()
 	hub.clients[client] = true
 	hub.attachLocked(client, subscriptionSnapshot{channelIDs: channels, guildIDs: guilds})
 	hub.mu.Unlock()
 	return client
+}
+
+func testSession(id int64) gtwauth.Session {
+	return gtwauth.Session{ID: id, UserID: id, DeviceID: id, ExpiresAt: time.Now().Add(time.Hour)}
+}
+
+func activeSessionRows(sessions ...gtwauth.Session) *sqlmock.Rows {
+	rows := sqlmock.NewRows([]string{"id", "user_id", "device_id", "expires_at"})
+	for _, session := range sessions {
+		rows.AddRow(session.ID, session.UserID, session.DeviceID, session.ExpiresAt)
+	}
+	return rows
+}
+
+func expectActiveSessions(mock sqlmock.Sqlmock, ids ...int64) {
+	var stringsIDs []string
+	var sessions []gtwauth.Session
+	for _, id := range ids {
+		stringsIDs = append(stringsIDs, strconv.FormatInt(id, 10))
+		sessions = append(sessions, testSession(id))
+	}
+	mock.ExpectQuery("SELECT s.id, s.user_id, s.device_id, s.expires_at").WithArgs("{" + strings.Join(stringsIDs, ",") + "}").WillReturnRows(activeSessionRows(sessions...))
 }
 
 func snapshotRows() *sqlmock.Rows {
@@ -79,11 +106,13 @@ func TestReconcileGuildRevokesAndGrantsAllChannels(t *testing.T) {
 	outsider := testClient(hub, 3, []int64{900}, []int64{999})
 	view := int64(permissions.VIEW_CHANNEL)
 	mock.ExpectQuery("WITH memberships AS").WithArgs("{1}", int64(100)).WillReturnRows(snapshotRows().AddRow(1, 456, 100, false, view, 0, 0, 0, 0))
+	expectActiveSessions(mock, 1)
 	hub.BroadcastToChannel(context.Background(), 100, []byte("queued private message"))
 	mock.ExpectQuery("WITH memberships AS").WithArgs("{1,2}", int64(0)).WillReturnRows(snapshotRows().
 		AddRow(1, 456, 100, false, 0, 0, 0, 0, 0).
 		AddRow(1, 456, 101, false, view, 0, 0, 0, 0).
 		AddRow(2, 456, 100, false, view, 0, 0, 0, 0))
+	expectActiveSessions(mock, 1, 2)
 	hub.ReconcileGuild(context.Background(), 456)
 	for _, client := range []*Client{first, secondSession} {
 		queued := <-client.send
@@ -97,6 +126,7 @@ func TestReconcileGuildRevokesAndGrantsAllChannels(t *testing.T) {
 	}
 	assertSnapshot(t, other, []string{"100"}, []string{"456"})
 	mock.ExpectQuery("WITH memberships AS").WithArgs("{2}", int64(100)).WillReturnRows(snapshotRows().AddRow(2, 456, 100, false, view, 0, 0, 0, 0))
+	expectActiveSessions(mock, 2)
 	hub.BroadcastToChannel(context.Background(), 100, []byte("new message"))
 	if len(first.send) != 0 || len(secondSession.send) != 0 || len(other.send) != 1 || len(outsider.send) != 0 {
 		t.Fatal("message routed to incorrect recipients")
@@ -118,6 +148,7 @@ func TestReconcileMembershipAndDM(t *testing.T) {
 	mock.ExpectQuery("WITH memberships AS").WithArgs("{1}", int64(0)).WillReturnRows(snapshotRows().
 		AddRow(1, 456, 100, false, view, 0, 0, 0, 0).
 		AddRow(1, nil, 200, false, 0, 0, 0, 0, 0))
+	expectActiveSessions(mock, 1)
 	hub.ReconcileUsers(context.Background(), 456, []int64{1})
 	assertSnapshot(t, client, []string{"100", "200"}, []string{"456"})
 	if !hub.guildClients[456][client] || !hub.channelClients[100][client] || !hub.channelClients[200][client] {
@@ -125,6 +156,7 @@ func TestReconcileMembershipAndDM(t *testing.T) {
 	}
 	mock.ExpectQuery("WITH memberships AS").WithArgs("{1}", int64(0)).WillReturnRows(snapshotRows().
 		AddRow(1, nil, 200, false, 0, 0, 0, 0, 0))
+	expectActiveSessions(mock, 1)
 	hub.ReconcileUsers(context.Background(), 456, []int64{1})
 	assertSnapshot(t, client, []string{"200"}, nil)
 	if hub.guildClients[456][client] || hub.channelClients[100][client] || !hub.channelClients[200][client] {
@@ -206,11 +238,13 @@ func TestRegistrationAndPermissionUpdateAreSerialized(t *testing.T) {
 	view := int64(permissions.VIEW_CHANNEL)
 	mock.ExpectQuery("WITH memberships AS").WithArgs("{1}", int64(0)).WillDelayFor(100 * time.Millisecond).
 		WillReturnRows(snapshotRows().AddRow(1, 456, 100, false, view, 0, 0, 0, 0))
+	expectActiveSessions(mock, 1)
 	mock.ExpectQuery("WITH memberships AS").WithArgs("{1}", int64(0)).
 		WillReturnRows(snapshotRows().AddRow(1, 456, 100, false, 0, 0, 0, 0, 0))
+	expectActiveSessions(mock, 1)
 
 	registered := make(chan error, 1)
-	go func() { registered <- hub.register(context.Background(), client, 1) }()
+	go func() { registered <- hub.register(context.Background(), client, testSession(1)) }()
 	// Wait until the registration holds the subscription read lock while
 	// resolving its initial snapshot, then start the revocation concurrently.
 	deadline := time.After(time.Second)
@@ -255,9 +289,11 @@ func TestChannelBroadcastRejectsRevocationBeforeInvalidation(t *testing.T) {
 	mock.ExpectQuery("WITH memberships AS").WithArgs("{1,2}", int64(100)).WillReturnRows(snapshotRows().
 		AddRow(1, 456, 100, false, view, 0, view, 0, 0).
 		AddRow(2, 456, 100, false, view, 0, 0, 0, 0))
+	expectActiveSessions(mock, 1, 2)
 	mock.ExpectQuery("WITH memberships AS").WithArgs("{1}", int64(0)).WillReturnRows(snapshotRows().
 		AddRow(1, 456, 100, false, view, 0, view, 0, 0).
 		AddRow(1, nil, 200, false, 0, 0, 0, 0, 0))
+	expectActiveSessions(mock, 1)
 	hub.BroadcastToChannel(context.Background(), 100, []byte("message after revocation"))
 	for _, client := range []*Client{first, secondSession} {
 		assertSnapshot(t, client, []string{"200"}, []string{"456"})
@@ -284,7 +320,9 @@ func TestGuildBroadcastRejectsRemovedMemberBeforeInvalidation(t *testing.T) {
 	member := testClient(hub, 2, []int64{100}, []int64{456})
 	mock.ExpectQuery("SELECT gm.user_id FROM guild_members").WithArgs(int64(456), "{1,2}").
 		WillReturnRows(sqlmock.NewRows([]string{"user_id"}).AddRow(2))
+	expectActiveSessions(mock, 1, 2)
 	mock.ExpectQuery("WITH memberships AS").WithArgs("{1}", int64(0)).WillReturnRows(snapshotRows())
+	expectActiveSessions(mock, 1)
 	hub.BroadcastToGuild(context.Background(), 456, []byte("private guild event"))
 	assertSnapshot(t, removed, nil, nil)
 	if len(removed.send) != 0 || hub.channelClients[100][removed] || hub.guildClients[456][removed] {
@@ -328,6 +366,7 @@ func TestPeriodicReconciliationRecoversMissedEvent(t *testing.T) {
 	view := int64(permissions.VIEW_CHANNEL)
 	mock.ExpectQuery("WITH memberships AS").WithArgs("{1}", int64(0)).WillReturnRows(snapshotRows().
 		AddRow(1, 456, 100, false, view, 0, 0, 0, 0))
+	expectActiveSessions(mock, 1)
 	hub.reconcile(context.Background(), 0, nil, false)
 	if len(client.send) != 0 {
 		t.Fatal("unchanged periodic snapshot caused a client refresh")
@@ -335,6 +374,7 @@ func TestPeriodicReconciliationRecoversMissedEvent(t *testing.T) {
 	mock.ExpectQuery("WITH memberships AS").WithArgs("{1}", int64(0)).WillReturnRows(snapshotRows().
 		AddRow(1, 456, 100, false, 0, 0, 0, 0, 0).
 		AddRow(1, 456, 101, false, view, 0, 0, 0, 0))
+	expectActiveSessions(mock, 1)
 	ctx, cancel := context.WithCancel(context.Background())
 	finished := make(chan struct{})
 	go func() {
@@ -374,6 +414,7 @@ func TestBroadcastMemberPresenceAcrossGateways(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows([]string{"user_id"}).AddRow(1))
 	mock.ExpectQuery("SELECT gm.user_id FROM guild_members").WithArgs(int64(456), "{2}").
 		WillReturnRows(sqlmock.NewRows([]string{"user_id"}).AddRow(2))
+	expectActiveSessions(mock, 2)
 	hub.BroadcastMemberPresence(context.Background(), 456, 1)
 	select {
 	case frame := <-member.send:
@@ -389,6 +430,224 @@ func TestBroadcastMemberPresenceAcrossGateways(t *testing.T) {
 	hub.BroadcastMemberPresence(context.Background(), 456, 1)
 	if len(member.send) != 0 {
 		t.Fatal("former member presence was exposed")
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSessionRevocationIsolatedToAffectedConnections(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	hub := NewHub(db)
+	revoked := testClient(hub, 1, []int64{100}, []int64{456})
+	sameToken := testClient(hub, 1, []int64{100}, []int64{456})
+	otherSession := testClient(hub, 1, []int64{100}, []int64{456})
+	unrelated := testClient(hub, 2, []int64{100}, []int64{456})
+	active := testSession(3)
+	active.UserID = 1
+	otherSession.session.Store(&active)
+	// The same token can be open in several browser tabs. User 1's new
+	// session survives even if an old revocation event is delivered twice.
+	pending := outboundFrame{payload: []byte("queued private message"), channelID: 100}
+	revoked.enqueue(pending)
+	mock.ExpectQuery("SELECT s.id, s.user_id, s.device_id, s.expires_at").WithArgs("{1,3}").WillReturnRows(activeSessionRows(active))
+	hub.ReconcileSessions(context.Background(), 1)
+	for _, client := range []*Client{revoked, sameToken} {
+		if client.isOpen() || hub.clients[client] || hub.channelClients[100][client] || hub.guildClients[456][client] || hub.canDeliver(client, pending) || hub.canDeliver(client, outboundFrame{}) {
+			t.Fatal("revoked session retained access")
+		}
+	}
+	mock.ExpectQuery("SELECT s.id, s.user_id, s.device_id, s.expires_at").WithArgs("{3}").WillReturnRows(activeSessionRows(active))
+	hub.ReconcileSessions(context.Background(), 1)
+	if !hub.clients[otherSession] || !hub.clients[unrelated] || !otherSession.isOpen() || !unrelated.isOpen() {
+		t.Fatal("unaffected session was disconnected")
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUserBroadcastChecksRevocationBeforeInvalidation(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	hub := NewHub(db)
+	client := testClient(hub, 1, nil, nil)
+	mock.ExpectQuery("SELECT s.id, s.user_id, s.device_id, s.expires_at").WithArgs("{1}").WillReturnRows(activeSessionRows())
+	hub.BroadcastToUser(context.Background(), 1, []byte("private notification"))
+	if len(client.send) != 0 || client.isOpen() || hub.clients[client] {
+		t.Fatal("revoked socket received user event")
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRegistrationRejectsRevokedSession(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	hub := NewHub(db)
+	client := &Client{hub: hub, send: make(chan outboundFrame, 16), done: make(chan struct{})}
+	mock.ExpectQuery("WITH memberships AS").WithArgs("{1}", int64(0)).WillReturnRows(snapshotRows())
+	mock.ExpectQuery("SELECT s.id, s.user_id, s.device_id, s.expires_at").WithArgs("{1}").WillReturnRows(activeSessionRows())
+	err = hub.register(context.Background(), client, testSession(1))
+	if !errors.Is(err, gtwauth.ErrInvalidSession) || hub.clients[client] || len(client.send) != 0 {
+		t.Fatalf("invalid session registered: %v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSessionReconciliationRecoversMissedRevocation(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	hub := NewHub(db)
+	client := testClient(hub, 1, []int64{100}, []int64{456})
+	mock.ExpectQuery("WITH memberships AS").WithArgs("{1}", int64(0)).WillReturnRows(snapshotRows().AddRow(1, 456, 100, false, int64(permissions.VIEW_CHANNEL), 0, 0, 0, 0))
+	mock.ExpectQuery("SELECT s.id, s.user_id, s.device_id, s.expires_at").WithArgs("{1}").WillReturnRows(activeSessionRows())
+	hub.reconcile(context.Background(), 0, nil, false)
+	if len(client.send) != 0 || client.isOpen() || hub.clients[client] {
+		t.Fatal("periodic reconciliation retained revoked session")
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSessionRevalidationHoldsQueuedFrames(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		valid bool
+		fail  bool
+	}{
+		{"revoked", false, false},
+		{"valid", true, false},
+		{"database unavailable", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			started := make(chan struct{})
+			release := make(chan struct{})
+			db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherFunc(func(expected, actual string) error {
+				close(started)
+				<-release
+				return sqlmock.QueryMatcherRegexp.Match(expected, actual)
+			})))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			hub := NewHub(db)
+			client := testClient(hub, 1, []int64{100}, []int64{456})
+			other := testClient(hub, 2, []int64{100}, []int64{456})
+			expectation := mock.ExpectQuery("SELECT s.id, s.user_id, s.device_id, s.expires_at").WithArgs("{1}")
+			switch {
+			case tc.fail:
+				expectation.WillReturnError(errors.New("database unavailable"))
+			case tc.valid:
+				expectation.WillReturnRows(activeSessionRows(testSession(1)))
+			default:
+				expectation.WillReturnRows(activeSessionRows())
+			}
+
+			finished := make(chan struct{})
+			go func() {
+				hub.ReconcileSessions(context.Background(), 1)
+				close(finished)
+			}()
+			select {
+			case <-started:
+			case <-time.After(time.Second):
+				close(release)
+				t.Fatal("session check did not start")
+			}
+			var checks []chan bool
+			for _, frame := range []outboundFrame{
+				{channelID: 100, payload: []byte("private message")},
+				{guildID: 456, payload: []byte("guild event")},
+				{payload: []byte("private notification")},
+			} {
+				if !hub.canDeliver(other, frame) {
+					close(release)
+					<-finished
+					t.Fatal("unrelated connection was suspended")
+				}
+				result := make(chan bool, 1)
+				checks = append(checks, result)
+				go func() { result <- hub.canDeliver(client, frame) }()
+			}
+			// All three kinds of queued frames must wait for the database.
+			for _, result := range checks {
+				select {
+				case allowed := <-result:
+					close(release)
+					<-finished
+					t.Fatalf("delivery returned %v during session revalidation", allowed)
+				case <-time.After(20 * time.Millisecond):
+				}
+			}
+			close(release)
+			<-finished
+			for _, result := range checks {
+				select {
+				case allowed := <-result:
+					if allowed != tc.valid {
+						t.Fatalf("delivery = %v; want %v", allowed, tc.valid)
+					}
+				case <-time.After(time.Second):
+					t.Fatal("delivery did not resume after revalidation")
+				}
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestOverlappingRevalidationDoesNotResumeDeliveryEarly(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	hub := NewHub(db)
+	client := testClient(hub, 1, []int64{100}, nil)
+	hub.mu.Lock()
+	hub.beginRevalidationLocked(client)
+	hub.mu.Unlock()
+
+	expectActiveSessions(mock, 1)
+	hub.ReconcileSessions(context.Background(), 1)
+	result := make(chan bool, 1)
+	go func() { result <- hub.canDeliver(client, outboundFrame{payload: []byte("private notification")}) }()
+	select {
+	case allowed := <-result:
+		t.Fatalf("delivery returned %v while another check was pending", allowed)
+	case <-time.After(20 * time.Millisecond):
+	}
+	hub.mu.Lock()
+	hub.finishRevalidationLocked(client)
+	hub.mu.Unlock()
+	select {
+	case allowed := <-result:
+		if !allowed {
+			t.Fatal("valid connection did not resume")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("delivery did not resume")
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)

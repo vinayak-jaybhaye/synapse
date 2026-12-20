@@ -31,7 +31,10 @@ func (h *recordingHub) BroadcastToChannel(_ context.Context, id int64, _ []byte)
 func (h *recordingHub) BroadcastToGuild(_ context.Context, id int64, _ []byte) {
 	h.calls = append(h.calls, hubCall{action: "guild", id: id})
 }
-func (h *recordingHub) BroadcastToUser(id int64, _ []byte) {
+func (h *recordingHub) ReconcileSessions(_ context.Context, id int64) {
+	h.calls = append(h.calls, hubCall{action: "reconcile sessions", id: id})
+}
+func (h *recordingHub) BroadcastToUser(_ context.Context, id int64, _ []byte) {
 	h.calls = append(h.calls, hubCall{action: "user", id: id})
 }
 
@@ -57,6 +60,7 @@ func TestPermissionEventsReconcileBeforeFanout(t *testing.T) {
 		{"override updated", "channel:40", "CHANNEL_PERMISSIONS_UPDATE", `{"guild_id":"10","channel_id":"40","is_restricted":false}`, []hubCall{{action: "reconcile guild", id: 10}}},
 		{"DM created", "user:40", "USER_DM_CREATE", `{"channel_id":"40","user1_id":"30","user2_id":"31"}`, []hubCall{{action: "reconcile users", users: []int64{30, 31}}, {action: "channel", id: 40}}},
 		{"voice state", "guild:10", "VOICE_STATE_UPDATE", `{"state":{"channel_id":"40"}}`, []hubCall{{action: "channel", id: 40}}},
+		{"session invalidation", "user:30", "USER_SESSIONS_INVALIDATED", `{"user_id":"30"}`, []hubCall{{action: "reconcile sessions", id: 30}}},
 		{"ordinary message", "channel:40", "MESSAGE_CREATE", `{}`, []hubCall{{action: "channel", id: 40}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

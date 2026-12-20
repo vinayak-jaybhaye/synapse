@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	gtwauth "github.com/synapse/gateway/internal/auth"
 	"github.com/synapse/permissions"
 )
 
@@ -20,11 +21,18 @@ type outboundFrame struct {
 	guildID   int64
 }
 
+// A session check can overlap a subscription reconciliation or another
+// session check. Delivery resumes only after every pending check completes.
+type revalidation struct {
+	done  chan struct{}
+	count int
+}
+
 type Hub struct {
 	clients        map[*Client]bool
 	channelClients map[int64]map[*Client]bool
 	guildClients   map[int64]map[*Client]bool
-	revalidating   map[*Client]chan struct{}
+	revalidating   map[*Client]*revalidation
 	DB             *sql.DB
 
 	mu sync.RWMutex
@@ -38,30 +46,42 @@ func NewHub(db *sql.DB) *Hub {
 		clients:        make(map[*Client]bool),
 		channelClients: make(map[int64]map[*Client]bool),
 		guildClients:   make(map[int64]map[*Client]bool),
-		revalidating:   make(map[*Client]chan struct{}),
+		revalidating:   make(map[*Client]*revalidation),
 		DB:             db,
 	}
 }
 
-func (h *Hub) register(ctx context.Context, client *Client, userID int64) error {
+func (h *Hub) register(ctx context.Context, client *Client, session gtwauth.Session) error {
 	h.subscriptionMu.RLock()
 	defer h.subscriptionMu.RUnlock()
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
-	channels, guilds, err := ResolveInitialSubscriptions(ctx, h.DB, userID)
+	channels, guilds, err := ResolveInitialSubscriptions(ctx, h.DB, session.UserID)
 	if err != nil {
 		return err
 	}
 
+	active, err := gtwauth.ActiveSessions(ctx, h.DB, []int64{session.ID})
+	if err != nil {
+		return err
+	}
+	if !sameSession(session, active[session.ID]) {
+		return gtwauth.ErrInvalidSession
+	}
+
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	client.userID = userID
+	client.session.Store(&session)
+	if !client.isOpen() {
+		return gtwauth.ErrInvalidSession
+	}
+	client.userID = session.UserID
 	h.clients[client] = true
 	h.attachLocked(client, subscriptionSnapshot{channelIDs: channels, guildIDs: guilds})
 	h.sendLocked(client, outboundFrame{payload: mustMarshal(map[string]any{
 		"op": "DISPATCH", "t": "READY",
-		"d": map[string]any{"user_id": userID, "channels": channels, "guilds": guilds},
+		"d": map[string]any{"user_id": session.UserID, "channels": channels, "guilds": guilds},
 	})})
 	if h.clients[client] {
 		h.sendSnapshotLocked(client, 0)
@@ -85,12 +105,25 @@ func (h *Hub) attachLocked(client *Client, snapshot subscriptionSnapshot) {
 		}
 		h.guildClients[id][client] = true
 	}
-	h.finishRevalidationLocked(client)
+}
+
+func (h *Hub) beginRevalidationLocked(client *Client) {
+	pending := h.revalidating[client]
+	if pending == nil {
+		pending = &revalidation{done: make(chan struct{})}
+		h.revalidating[client] = pending
+	}
+	pending.count++
 }
 
 func (h *Hub) finishRevalidationLocked(client *Client) {
-	if done := h.revalidating[client]; done != nil {
-		close(done)
+	pending := h.revalidating[client]
+	if pending == nil {
+		return
+	}
+	pending.count--
+	if pending.count == 0 {
+		close(pending.done)
 		delete(h.revalidating, client)
 	}
 }
@@ -117,12 +150,19 @@ func (h *Hub) unregister(client *Client) {
 	h.disconnectLocked(client)
 }
 
-func (h *Hub) disconnectLocked(client *Client) {
+func (h *Hub) removeLocked(client *Client) {
 	if h.clients[client] {
 		h.detachLocked(client)
 		delete(h.clients, client)
 	}
-	h.finishRevalidationLocked(client)
+	if pending := h.revalidating[client]; pending != nil {
+		close(pending.done)
+		delete(h.revalidating, client)
+	}
+}
+
+func (h *Hub) disconnectLocked(client *Client) {
+	h.removeLocked(client)
 	client.close()
 }
 
@@ -132,11 +172,88 @@ func (h *Hub) sendLocked(client *Client, frame outboundFrame) {
 	}
 }
 
-func (h *Hub) BroadcastToUser(userID int64, payload []byte) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
+func (h *Hub) userClients(userID int64) []*Client {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	var clients []*Client
 	for client := range h.clients {
 		if client.userID == userID {
+			clients = append(clients, client)
+		}
+	}
+	return clients
+}
+
+func sameSession(bound, active gtwauth.Session) bool {
+	now := time.Now()
+	return bound.ID != 0 && bound.ID == active.ID && bound.UserID == active.UserID &&
+		bound.DeviceID == active.DeviceID && now.Before(bound.ExpiresAt) && now.Before(active.ExpiresAt)
+}
+
+// Check the candidate sessions in one database query. Missing sessions are
+// revoked or expired; storage failures close connections for a normal retry.
+func (h *Hub) validateClients(ctx context.Context, clients []*Client) {
+	ids := make([]int64, 0, len(clients))
+	// Mark the affected connections before starting the query so the writer
+	// cannot drain queued frames while their session status is unknown.
+	h.mu.Lock()
+	affected := make([]*Client, 0, len(clients))
+	for _, client := range clients {
+		if !h.clients[client] {
+			continue
+		}
+		h.beginRevalidationLocked(client)
+		affected = append(affected, client)
+		if session := client.session.Load(); session != nil {
+			ids = append(ids, session.ID)
+		}
+	}
+	h.mu.Unlock()
+	if len(affected) == 0 {
+		return
+	}
+	slices.Sort(ids)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	active, err := gtwauth.ActiveSessions(ctx, h.DB, slices.Compact(ids))
+	if err != nil {
+		slog.Error("gateway: session revalidation failed", "err", err)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, client := range affected {
+		if !h.clients[client] {
+			continue
+		}
+		session := client.session.Load()
+		if err != nil {
+			h.disconnectLocked(client)
+		} else if session == nil || !sameSession(*session, active[session.ID]) {
+			h.removeLocked(client)
+			client.closeWithCode(closeInvalidSession, "invalid session")
+		} else {
+			h.finishRevalidationLocked(client)
+		}
+	}
+}
+
+// A revocation signal may arrive after a new login. Check the current state
+// of each session before closing any of the user's connections.
+func (h *Hub) ReconcileSessions(ctx context.Context, userID int64) {
+	h.subscriptionMu.Lock()
+	defer h.subscriptionMu.Unlock()
+	h.validateClients(ctx, h.userClients(userID))
+}
+
+func (h *Hub) BroadcastToUser(ctx context.Context, userID int64, payload []byte) {
+	h.subscriptionMu.Lock()
+	defer h.subscriptionMu.Unlock()
+	clients := h.userClients(userID)
+	h.validateClients(ctx, clients)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, client := range clients {
+		if h.clients[client] {
 			h.sendLocked(client, outboundFrame{payload: payload})
 		}
 	}
@@ -206,6 +323,8 @@ func (h *Hub) broadcastScoped(ctx context.Context, frame outboundFrame) {
 		return
 	}
 
+	h.validateClients(queryCtx, clients)
+
 	var revoked []int64
 	for _, userID := range userIDs {
 		if !allowed[userID] {
@@ -242,28 +361,29 @@ func (h *Hub) resolveFrameAccess(ctx context.Context, frame outboundFrame, userI
 }
 
 func (h *Hub) canDeliver(client *Client, frame outboundFrame) bool {
-	if frame.channelID == 0 && frame.guildID == 0 {
-		return true
-	}
-	for {
+	for client.isOpen() {
 		h.mu.RLock()
 		pending := h.revalidating[client]
 		if pending == nil {
-			allowed := h.guildClients[frame.guildID][client]
+			allowed := frame.channelID == 0 && frame.guildID == 0
 			if frame.channelID != 0 {
 				allowed = h.channelClients[frame.channelID][client]
+			} else if frame.guildID != 0 {
+				allowed = h.guildClients[frame.guildID][client]
 			}
 			h.mu.RUnlock()
-			return allowed
+			return allowed && client.isOpen()
 		}
 		h.mu.RUnlock()
-		// Hold buffered scoped messages until the replacement snapshot is known.
+		// All dispatches, including user events and notifications, must wait
+		// until the pending session and permission checks have completed.
 		select {
-		case <-pending:
+		case <-pending.done:
 		case <-client.done:
 			return false
 		}
 	}
+	return false
 }
 
 // hasChannelSubscription checks the active route without waiting for a pending
@@ -346,7 +466,7 @@ func (h *Hub) reconcileLocked(ctx context.Context, guildID int64, userIDs []int6
 			ids = append(ids, client.userID)
 			seen[client.userID] = true
 		}
-		h.revalidating[client] = make(chan struct{})
+		h.beginRevalidationLocked(client)
 		h.detachLocked(client)
 	}
 	h.mu.Unlock()
@@ -371,6 +491,10 @@ func (h *Hub) reconcileLocked(ctx context.Context, guildID int64, userIDs []int6
 		}
 	}
 
+	if resolveErr == nil {
+		h.validateClients(ctx, affected)
+	}
+
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if resolveErr != nil {
@@ -388,6 +512,7 @@ func (h *Hub) reconcileLocked(ctx context.Context, guildID int64, userIDs []int6
 		snapshot := snapshots[client.userID]
 		changed := !slices.Equal(client.channelIDs, snapshot.channelIDs) || !slices.Equal(client.guildIDs, snapshot.guildIDs)
 		h.attachLocked(client, snapshot)
+		h.finishRevalidationLocked(client)
 		if changed || notifyUnchanged {
 			h.sendSnapshotLocked(client, guildID)
 		}

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -65,6 +66,8 @@ type Client struct {
 	send              chan outboundFrame // Buffered outbound frames with authorization scope.
 	done              chan struct{}
 	closeOnce         sync.Once
+	session           atomic.Pointer[gtwauth.Session]
+	lastHeartbeat     time.Time
 	userID            int64               // Authenticated user ID (0 if unauthorized).
 	connID            string              // Unique random UUID for this specific connection.
 	channelIDs        []int64             // List of channel IDs the user is currently subscribed to.
@@ -132,21 +135,64 @@ func ServeWS(hub *Hub, db *sql.DB, rdb *redis.Client, cookieName string, w http.
 // close stops the writer and closes the network connection exactly once. The
 // send queue stays open so concurrent producers cannot panic on a closed channel.
 func (c *Client) close() {
+	c.closeWithCode(0, "")
+}
+
+func (c *Client) closeWithCode(code int, reason string) {
 	c.closeOnce.Do(func() {
 		if c.done != nil {
 			close(c.done)
 		}
 		if c.conn != nil {
-			c.conn.Close()
+			if code == 0 {
+				c.conn.Close()
+			} else {
+				// Stop the pumps immediately, while allowing the close frame
+				// to reach the peer without holding the hub lock on network I/O.
+				go func() {
+					_ = c.conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(code, reason), time.Now().Add(time.Second))
+					c.conn.Close()
+				}()
+			}
 		}
 	})
 }
 
-func (c *Client) enqueue(frame outboundFrame) bool {
+func (c *Client) isOpen() bool {
 	select {
 	case <-c.done:
 		return false
 	default:
+	}
+	if session := c.session.Load(); session != nil && !time.Now().Before(session.ExpiresAt) {
+		c.closeWithCode(closeInvalidSession, "invalid session")
+		return false
+	}
+	return true
+}
+
+func (c *Client) expireSession(session gtwauth.Session) {
+	timer := time.NewTimer(time.Until(session.ExpiresAt))
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		c.closeWithCode(closeInvalidSession, "invalid session")
+	case <-c.done:
+	}
+}
+
+// Inbound authenticated actions use the same live session check as fan-out.
+func (c *Client) validateSession(ctx context.Context) bool {
+	if !c.isOpen() {
+		return false
+	}
+	c.hub.validateClients(ctx, []*Client{c})
+	return c.isOpen()
+}
+
+func (c *Client) enqueue(frame outboundFrame) bool {
+	if !c.isOpen() {
+		return false
 	}
 	select {
 	case c.send <- frame:
@@ -201,6 +247,9 @@ func (c *Client) readPump() {
 			break
 		}
 		c.handleMessage(rawMsg)
+		if !c.isOpen() {
+			return
+		}
 	}
 }
 
@@ -226,6 +275,9 @@ func (c *Client) writePump() {
 			}
 
 		case <-ticker.C:
+			if !c.isOpen() {
+				return
+			}
 			c.conn.SetWriteDeadline(time.Now().Add(writeWait))
 			if err := c.conn.WriteMessage(websocket.PingMessage, nil); err != nil {
 				return
@@ -236,6 +288,9 @@ func (c *Client) writePump() {
 
 // handleMessage routes inbound messages to the appropriate handler.
 func (c *Client) handleMessage(raw []byte) {
+	if !c.isOpen() {
+		return
+	}
 	var msg struct {
 		Op   string          `json:"op"`
 		Data json.RawMessage `json:"d"`
@@ -246,14 +301,21 @@ func (c *Client) handleMessage(raw []byte) {
 
 	switch msg.Op {
 	case "HEARTBEAT":
-		c.sendControl(mustMarshal(map[string]any{"op": "HEARTBEAT_ACK"}))
-		c.conn.SetReadDeadline(time.Now().Add(pongWait))
-		if c.userID != 0 {
+		if c.userID != 0 && time.Since(c.lastHeartbeat) >= time.Second {
+			c.lastHeartbeat = time.Now()
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			valid := c.validateSession(ctx)
+			cancel()
+			if !valid {
+				return
+			}
 			isOnline, _ := presence.MarkOnline(context.Background(), c.rdb, c.userID, c.connID)
 			if isOnline {
 				c.fanoutPresence("online")
 			}
 		}
+		c.sendControl(mustMarshal(map[string]any{"op": "HEARTBEAT_ACK"}))
+		c.conn.SetReadDeadline(time.Now().Add(pongWait))
 
 	case "IDENTIFY":
 		c.handleIdentify(msg.Data)
@@ -269,6 +331,7 @@ func (c *Client) handleMessage(raw []byte) {
 func (c *Client) handleIdentify(data json.RawMessage) {
 	// An identified connection is bound to its original user and subscriptions.
 	if c.userID != 0 {
+		c.closeWithCode(websocket.ClosePolicyViolation, "already identified")
 		return
 	}
 
@@ -284,25 +347,23 @@ func (c *Client) handleIdentify(data json.RawMessage) {
 		token = c.cookieToken
 	}
 
-	userID, err := gtwauth.ValidateSession(context.Background(), c.db, token)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	session, err := gtwauth.ValidateSession(ctx, c.db, token)
+	if err == nil {
+		// Resolve and register atomically with permission and session reconciliation.
+		err = c.hub.register(ctx, c, session)
+	}
 	if err != nil {
 		if errors.Is(err, gtwauth.ErrInvalidSession) {
-			// Deliver the authentication failure as a close frame before closing
-			// the socket; queued dispatch frames can be lost during teardown.
-			_ = c.conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(closeInvalidSession, "invalid session"), time.Now().Add(writeWait))
+			c.closeWithCode(closeInvalidSession, "invalid session")
 		} else {
-			slog.Error("gateway: session validation failed", "err", err)
+			slog.Error("gateway: identification failed", "err", err)
+			c.close()
 		}
-		c.close()
 		return
 	}
-
-	// Resolve and register atomically with permission event reconciliation.
-	if err := c.hub.register(context.Background(), c, userID); err != nil {
-		slog.Error("gateway: failed to resolve initial subscriptions", "userID", userID, "err", err)
-		c.close()
-		return
-	}
+	go c.expireSession(session)
 
 	// Update presence after registration; a closed connection must not mark itself online.
 	select {
@@ -359,6 +420,9 @@ func (c *Client) handleTypingStart(data json.RawMessage) {
 	// even when the gateway has not received the permission invalidation yet.
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
+	if !c.validateSession(ctx) {
+		return
+	}
 	allowed, err := resolveTypingAccess(ctx, c.db, c.userID, payload.ChannelID)
 	if err != nil || !allowed || ctx.Err() != nil || !c.hub.hasChannelSubscription(c, payload.ChannelID) {
 		return
@@ -439,6 +503,9 @@ func (c *Client) handleRequestGuildPresence(data json.RawMessage) {
 		))`
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	if !c.validateSession(ctx) {
+		return
+	}
 	rows, err := c.db.QueryContext(ctx, query, payload.GuildID, c.userID)
 	if err != nil {
 		return
