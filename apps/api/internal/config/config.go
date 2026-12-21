@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 	"time"
@@ -22,7 +23,6 @@ type Config struct {
 	RedisPort     string
 	RedisPassword string
 	RedisDB       int
-	JWTSecret     string
 	NodeID        int64
 	// AWS / S3 Configuration
 	AWSRegion          string
@@ -71,7 +71,7 @@ func LoadConfig() (*Config, error) {
 
 	dbPassword := os.Getenv("POSTGRES_PASSWORD")
 	if dbPassword == "" {
-		dbPassword = "postgres"
+		return nil, fmt.Errorf("POSTGRES_PASSWORD is required")
 	}
 
 	dbName := os.Getenv("POSTGRES_DB")
@@ -104,11 +104,6 @@ func LoadConfig() (*Config, error) {
 		}
 	}
 
-	jwtSecret := os.Getenv("JWT_SECRET")
-	if jwtSecret == "" {
-		jwtSecret = "supersecretjwtkey123"
-	}
-
 	nodeIDStr := os.Getenv("NODE_ID")
 	var nodeID int64 = 1
 	if nodeIDStr != "" {
@@ -117,7 +112,10 @@ func LoadConfig() (*Config, error) {
 		}
 	}
 
-	awsRegion := os.Getenv("AWS_REGION")
+	awsRegion := os.Getenv("S3_REGION")
+	if awsRegion == "" {
+		awsRegion = os.Getenv("AWS_REGION")
+	}
 	if awsRegion == "" {
 		awsRegion = "us-east-1"
 	}
@@ -166,14 +164,20 @@ func LoadConfig() (*Config, error) {
 		trustedProxyCIDRs = append(trustedProxyCIDRs, prefix.String())
 	}
 
-	awsAccessKeyID := os.Getenv("AWS_ACCESS_KEY_ID")
-	if awsAccessKeyID == "" {
-		awsAccessKeyID = "test"
+	awsAccessKeyID := os.Getenv("S3_ACCESS_KEY")
+	awsSecretAccessKey := os.Getenv("S3_SECRET_KEY")
+	if awsAccessKeyID == "" && awsSecretAccessKey == "" {
+		awsAccessKeyID = os.Getenv("AWS_ACCESS_KEY_ID")
+		awsSecretAccessKey = os.Getenv("AWS_SECRET_ACCESS_KEY")
+	}
+	if awsAccessKeyID == "" || awsSecretAccessKey == "" {
+		return nil, fmt.Errorf("S3_ACCESS_KEY and S3_SECRET_KEY (or AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY) are required")
 	}
 
-	awsSecretAccessKey := os.Getenv("AWS_SECRET_ACCESS_KEY")
-	if awsSecretAccessKey == "" {
-		awsSecretAccessKey = "test"
+	liveKitAPIKey := os.Getenv("LIVEKIT_API_KEY")
+	liveKitAPISecret := os.Getenv("LIVEKIT_API_SECRET")
+	if liveKitAPIKey == "" || liveKitAPISecret == "" {
+		return nil, fmt.Errorf("LIVEKIT_API_KEY and LIVEKIT_API_SECRET are required")
 	}
 
 	s3Bucket := os.Getenv("S3_BUCKET")
@@ -198,7 +202,6 @@ func LoadConfig() (*Config, error) {
 		RedisPort:           redisPort,
 		RedisPassword:       redisPassword,
 		RedisDB:             redisDB,
-		JWTSecret:           jwtSecret,
 		NodeID:              nodeID,
 		AWSRegion:           awsRegion,
 		AWSAccessKeyID:      awsAccessKeyID,
@@ -207,8 +210,8 @@ func LoadConfig() (*Config, error) {
 		S3Endpoint:          s3Endpoint,
 		S3UsePathStyle:      s3UsePathStyle,
 		LiveKitURL:          os.Getenv("LIVEKIT_URL"),
-		LiveKitAPIKey:       os.Getenv("LIVEKIT_API_KEY"),
-		LiveKitAPISecret:    os.Getenv("LIVEKIT_API_SECRET"),
+		LiveKitAPIKey:       liveKitAPIKey,
+		LiveKitAPISecret:    liveKitAPISecret,
 		VoiceStateTTL:       voiceStateTTL,
 		SessionCookieName:   sessionCookieName,
 		SessionCookieSecure: sessionCookieSecure,
@@ -219,8 +222,14 @@ func LoadConfig() (*Config, error) {
 }
 
 func (c *Config) PostgresDSN() string {
-	return fmt.Sprintf("host=%s port=%s user=%s password=%s dbname=%s sslmode=%s",
-		c.DBHost, c.DBPort, c.DBUser, c.DBPassword, c.DBName, c.DBSSLMode)
+	return "postgres://?" + url.Values{
+		"host":     {c.DBHost},
+		"port":     {c.DBPort},
+		"user":     {c.DBUser},
+		"password": {c.DBPassword},
+		"dbname":   {c.DBName},
+		"sslmode":  {c.DBSSLMode},
+	}.Encode()
 }
 
 func (c *Config) RedisAddress() string {

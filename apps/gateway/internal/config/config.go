@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/netip"
+	"net/url"
 	"os"
 
 	"github.com/synapse/httpauth"
@@ -72,8 +73,14 @@ func Load() *Config {
 
 // PostgresDSN returns the connection string formatted for the PostgreSQL driver.
 func (c *Config) PostgresDSN() string {
-	return fmt.Sprintf("host=%s port=%s user=%s password=%s dbname=%s sslmode=%s",
-		c.DBHost, c.DBPort, c.DBUser, c.DBPassword, c.DBName, c.DBSSLMode)
+	return "postgres://?" + url.Values{
+		"host":     {c.DBHost},
+		"port":     {c.DBPort},
+		"user":     {c.DBUser},
+		"password": {c.DBPassword},
+		"dbname":   {c.DBName},
+		"sslmode":  {c.DBSSLMode},
+	}.Encode()
 }
 
 // RedisAddress returns the endpoint string formatted for the Redis client.

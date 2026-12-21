@@ -25,13 +25,12 @@ func main() {
 
 	cfg, err := config.LoadConfig()
 	if err != nil {
-		slog.Error("Invalid relay configuration: check WORKER_PARTITION", "err", err)
+		slog.Error("Invalid relay configuration", "err", err)
 		os.Exit(1)
 	}
 
 	// Connect to Postgres
-	connStr := "host=" + cfg.DBHost + " port=" + cfg.DBPort + " user=" + cfg.DBUser + " password=" + cfg.DBPassword + " dbname=" + cfg.DBName + " sslmode=disable"
-	db, err := sql.Open("postgres", connStr)
+	db, err := sql.Open("postgres", cfg.PostgresDSN())
 	if err != nil {
 		slog.Error("Failed to connect to postgres", "err", err)
 		os.Exit(1)

@@ -37,6 +37,10 @@ Synapse is a scalable real-time communication platform supporting authentication
 
 ## Development Workflow
 
+Before starting, copy `.env.example` to `.env` and configure the local environment. Generate a unique `POSTGRES_PASSWORD` and `LIVEKIT_API_SECRET` with `openssl rand -hex 32`, and generate `LIVEKIT_API_KEY` with `openssl rand -hex 16`. Use the generated values in `.env` and keep this file private. The S3 `test` credentials are reserved for the local LocalStack emulator. Set real storage credentials for deployments using external storage.
+
+Run `make check-env` to verify the required settings. If you already have a PostgreSQL volume, change the existing database role's password before updating `.env`; changing the environment variable alone does not change the password stored in PostgreSQL. For volumes initialized before TCP password authentication was required, update the existing `pg_hba.conf` host rules to use `scram-sha-256` and reload PostgreSQL. The initialization setting in Compose applies to new volumes. Restart the application services and recreate the LiveKit container after a credential rotation.
+
 **1. Start infrastructure** (PostgreSQL, Redis, LocalStack):
 ```sh
 make db-up

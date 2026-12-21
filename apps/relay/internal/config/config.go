@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 )
@@ -35,7 +36,7 @@ func LoadConfig() (*Config, error) {
 	}
 	dbPassword := os.Getenv("POSTGRES_PASSWORD")
 	if dbPassword == "" {
-		dbPassword = "password"
+		return nil, fmt.Errorf("POSTGRES_PASSWORD is required")
 	}
 	dbName := os.Getenv("POSTGRES_DB")
 	if dbName == "" {
@@ -82,4 +83,15 @@ func LoadConfig() (*Config, error) {
 		WorkerPartition: workerPartition,
 		WorkerCount:     workerCount,
 	}, nil
+}
+
+func (c *Config) PostgresDSN() string {
+	return "postgres://?" + url.Values{
+		"host":     {c.DBHost},
+		"port":     {c.DBPort},
+		"user":     {c.DBUser},
+		"password": {c.DBPassword},
+		"dbname":   {c.DBName},
+		"sslmode":  {"disable"},
+	}.Encode()
 }

@@ -10,8 +10,14 @@ import (
 )
 
 func main() {
-	cfg, _ := config.LoadConfig()
-	db, _ := database.Connect(cfg)
+	cfg, err := config.LoadConfig()
+	if err != nil {
+		log.Fatal(err)
+	}
+	db, err := database.Connect(cfg)
+	if err != nil {
+		log.Fatal(err)
+	}
 	repo := users.NewPGRepository(db.PG)
 	u, err := repo.GetByID(context.Background(), 2070190580956139520) // using ID from db query
 	if err != nil {

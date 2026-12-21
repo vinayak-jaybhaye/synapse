@@ -31,16 +31,13 @@ type Worker struct {
 }
 
 func NewWorker(db *sql.DB, rdb *redis.Client, cfg *config.Config) *Worker {
-	connStr := fmt.Sprintf("host=%s port=%s user=%s password=%s dbname=%s sslmode=disable",
-		cfg.DBHost, cfg.DBPort, cfg.DBUser, cfg.DBPassword, cfg.DBName)
-
 	reportProblem := func(ev pq.ListenerEventType, err error) {
 		if err != nil {
 			slog.Error("pq listener error", "err", err)
 		}
 	}
 
-	listener := pq.NewListener(connStr, 10*time.Second, time.Minute, reportProblem)
+	listener := pq.NewListener(cfg.PostgresDSN(), 10*time.Second, time.Minute, reportProblem)
 
 	return &Worker{
 		db:        db,

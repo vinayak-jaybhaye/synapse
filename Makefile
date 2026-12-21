@@ -1,6 +1,23 @@
-.PHONY: help web api gateway dev db-up db-down db-migrate reset-db fmt fmt-go fmt-web lint lint-go lint-web test test-go install-hooks pre-commit
+.PHONY: help web api gateway dev check-env db-up db-down db-migrate reset-db fmt fmt-go fmt-web lint lint-go lint-web test test-go install-hooks pre-commit
 
 .DEFAULT_GOAL := help
+
+# Required settings for the local development services.
+required-env = POSTGRES_HOST POSTGRES_PORT POSTGRES_USER POSTGRES_PASSWORD POSTGRES_DB POSTGRES_SSLMODE \
+	REDIS_HOST REDIS_PORT API_PORT GATEWAY_PORT SESSION_COOKIE_NAME \
+	NEXT_PUBLIC_API_URL NEXT_PUBLIC_GATEWAY_URL LIVEKIT_URL LIVEKIT_API_KEY LIVEKIT_API_SECRET \
+	S3_ACCESS_KEY S3_SECRET_KEY
+
+# Validate and export the root .env before entering an app directory.
+load-env = set -e; \
+	if [ ! -f .env ]; then echo "Missing .env. Copy .env.example to .env and configure it." >&2; exit 1; fi; \
+	unset $(required-env); \
+	set -a; . ./.env; set +a; \
+	missing=""; \
+	for name in $(required-env); do \
+		if [ -z "$$(printenv "$$name")" ]; then missing="$$missing $$name"; fi; \
+	done; \
+	if [ -n "$$missing" ]; then echo "Missing required .env variables:$$missing" >&2; exit 1; fi
 
 help:
 	@echo "Available commands:"
@@ -12,6 +29,7 @@ help:
 	@echo "  reset-db        - Reset database (WARNING: deletes all data)"
 	@echo "  localstack-init - Initialize localstack"
 	@echo "  dev             - Run API, Gateway, Relay, and Web concurrently"
+	@echo "  check-env       - Validate required development environment variables"
 	@echo "  api             - Run API server"
 	@echo "  gateway         - Run Gateway server"
 	@echo "  relay           - Run Relay server"
@@ -23,13 +41,13 @@ help:
 	@echo "  install-hooks   - Install git pre-commit hooks"
 
 db-up:
-	docker-compose up -d postgres redis localstack
+	@$(load-env); docker-compose up -d postgres redis localstack
 	@echo "Waiting for localstack to be ready..."
 	@sleep 5
 	$(MAKE) localstack-init
 
 localstack-init:
-	./localstack-init.sh
+	@$(load-env); docker-compose exec -T localstack bash /etc/localstack/init/ready.d/init.sh
 
 db-down:
 	docker-compose down
@@ -39,9 +57,10 @@ db-down-data:
 
 db-migrate:
 	@echo "Running migrations with goose..."
-	cd apps/api && go run github.com/pressly/goose/v3/cmd/goose@latest -dir migrations postgres "postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@${POSTGRES_HOST:-localhost}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-synapse}?sslmode=disable" up
+	$(load-env); export PGHOST="$$POSTGRES_HOST" PGPORT="$$POSTGRES_PORT" PGUSER="$$POSTGRES_USER" PGPASSWORD="$$POSTGRES_PASSWORD" PGDATABASE="$$POSTGRES_DB"; \
+	cd apps/api && go run github.com/pressly/goose/v3/cmd/goose@latest -dir migrations postgres "sslmode=$$POSTGRES_SSLMODE" up
 
-reset-db:
+reset-db: check-env
 	docker-compose down -v
 	$(MAKE) db-up
 	@echo "Waiting for database to be ready..."
@@ -49,18 +68,21 @@ reset-db:
 	$(MAKE) db-migrate
 
 api:
-	cd apps/api && go run cmd/server/main.go
+	$(load-env); cd apps/api && go run cmd/server/main.go
 
 gateway:
-	cd apps/gateway && go run cmd/server/main.go
+	$(load-env); cd apps/gateway && go run cmd/server/main.go
 
 relay:
-	cd apps/relay && go run cmd/server/main.go
+	$(load-env); cd apps/relay && go run cmd/server/main.go
 
 web:
-	cd apps/web && pnpm run dev
+	$(load-env); cd apps/web && pnpm run dev
 
-dev:
+check-env:
+	@$(load-env)
+
+dev: check-env
 	$(MAKE) -j4 api gateway relay web
 
 # Formatting
