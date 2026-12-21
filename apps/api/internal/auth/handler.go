@@ -5,24 +5,29 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/synapse/api/internal/config"
 	apierrors "github.com/synapse/api/internal/errors"
+	"github.com/synapse/api/internal/limits"
 	"github.com/synapse/httpauth"
+	"github.com/synapse/ratelimit"
 )
 
 type AuthHandler struct {
 	svc     AuthService
 	sessSvc SessionService
 	cfg     *config.Config
+	limiter ratelimit.Limiter
 }
 
-func NewAuthHandler(svc AuthService, sessSvc SessionService, cfg *config.Config) *AuthHandler {
+func NewAuthHandler(svc AuthService, sessSvc SessionService, cfg *config.Config, limiter ratelimit.Limiter) *AuthHandler {
 	return &AuthHandler{
 		svc:     svc,
 		sessSvc: sessSvc,
 		cfg:     cfg,
+		limiter: limiter,
 	}
 }
 
@@ -88,6 +93,14 @@ func (h *AuthHandler) Register(c *gin.Context) {
 		return
 	}
 
+	if len(req.Password) > 72 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "password exceeds 72 bytes"})
+		return
+	}
+	if !limits.Check(c, h.limiter, "register-account", strings.ToLower(strings.TrimSpace(req.Email)), limits.RegisterAccount, false) {
+		return
+	}
+
 	ipAddress := c.ClientIP()
 	userAgent := c.GetHeader("User-Agent")
 
@@ -122,6 +135,14 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	var req LoginRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
+		return
+	}
+
+	if len(req.Password) > 72 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "password exceeds 72 bytes"})
+		return
+	}
+	if !limits.Check(c, h.limiter, "login-account", strings.ToLower(strings.TrimSpace(req.Email)), limits.LoginAccount, false) {
 		return
 	}
 

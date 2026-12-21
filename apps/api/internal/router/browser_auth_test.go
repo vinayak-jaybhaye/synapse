@@ -17,7 +17,14 @@ import (
 	"github.com/synapse/api/internal/config"
 	"github.com/synapse/api/internal/middleware"
 	"github.com/synapse/httpauth"
+	"github.com/synapse/ratelimit"
 )
+
+type allowTestLimiter struct{}
+
+func (allowTestLimiter) Allow(context.Context, string, string, ratelimit.Policy) (ratelimit.Decision, error) {
+	return ratelimit.Decision{Allowed: true}, nil
+}
 
 const browserOrigin = "http://localhost:3000"
 
@@ -69,9 +76,10 @@ func newBrowserCookieRouter() (*gin.Engine, *browserSessionService) {
 	service := &browserSessionService{next: 10, active: make(map[string]*auth.Session)}
 	cfg := &config.Config{SessionCookieName: "session_token", SessionTTL: time.Hour, AllowedOrigins: map[string]bool{browserOrigin: true}}
 	r := gin.New()
+	_ = r.SetTrustedProxies(nil)
 	r.Use(middleware.CORSMiddleware(cfg.AllowedOrigins))
 	// Register the actual routes. Only auth handlers are exercised.
-	SetupRoutes(r, service, cfg, auth.NewAuthHandler(nil, service, cfg), nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	SetupRoutes(r, service, cfg, allowTestLimiter{}, auth.NewAuthHandler(nil, service, cfg, allowTestLimiter{}), nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	return r, service
 }
 

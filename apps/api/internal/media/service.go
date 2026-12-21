@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gabriel-vasile/mimetype"
 	"github.com/google/uuid"
@@ -48,6 +49,9 @@ func (s *service) GenerateUploadURL(ctx context.Context, userID int64, entityID 
 		return nil, ErrInvalidCategory
 	}
 
+	if !utf8.ValidString(req.FileName) || req.FileName == "" || utf8.RuneCountInString(req.FileName) > 255 {
+		return nil, errors.NewBadRequest("invalid file name length")
+	}
 	if entityID <= 0 || !safeExtension.MatchString(req.Extension) {
 		return nil, errors.NewBadRequest("invalid upload scope or file extension")
 	}
@@ -277,8 +281,12 @@ func (s *service) CancelUpload(ctx context.Context, uploadID, userID int64) erro
 	if !cancelled {
 		return errors.NewConflict("upload is no longer available")
 	}
-	// Remove the current objects, but retain the cancelled row until the original
-	// PUT URL expires so cleanup can remove any replayed staging upload.
+	// The temporary object remains private until cleanup. Retaining it prevents
+	// a create-only PUT URL from being reused after cancellation. Remove any
+	// final object immediately; legacy staging keys may already be public.
+	if strings.HasPrefix(upload.UploadKey, "pending-uploads/") {
+		return s.storage.Delete(ctx, upload.ObjectKey)
+	}
 	return s.deleteUploadObjects(ctx, upload)
 }
 

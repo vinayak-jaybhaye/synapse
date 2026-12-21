@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+	"unicode/utf8"
 
 	"github.com/redis/go-redis/v9"
 	"github.com/synapse/api/internal/blocks"
@@ -232,6 +233,9 @@ func (s *service) UpdateProfile(ctx context.Context, userID int64, req *UpdateUs
 }
 
 func (s *service) SearchUsers(ctx context.Context, query string) ([]UserSummary, error) {
+	if !utf8.ValidString(query) || utf8.RuneCountInString(query) > 100 {
+		return nil, errors.NewBadRequest("search query exceeds length limit")
+	}
 	if query == "" {
 		return []UserSummary{}, nil
 	}

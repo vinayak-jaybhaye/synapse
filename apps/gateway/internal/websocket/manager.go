@@ -9,7 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -20,6 +22,7 @@ import (
 	"github.com/redis/go-redis/v9"
 	gtwauth "github.com/synapse/gateway/internal/auth"
 	"github.com/synapse/gateway/internal/presence"
+	"github.com/synapse/ratelimit"
 )
 
 // WebSocket Timing and Size Limits
@@ -27,10 +30,20 @@ const (
 	writeWait                = 10 * time.Second // Write timeout
 	pongWait                 = 60 * time.Second // Pong timeout
 	pingPeriod               = 50 * time.Second // Must be less than pongWait
-	maxMessageSize           = 8192             // Maximum frame size 8KB
+	maxMessageSize           = 8192             // Maximum message size 8KB
+	identifyWait             = 10 * time.Second
+	inboundBurst             = 30
+	inboundInterval          = 50 * time.Millisecond
 	typingChannelInterval    = 3 * time.Second
 	typingConnectionInterval = 250 * time.Millisecond
 	closeInvalidSession      = 4001 // Application close code for invalid credentials.
+)
+
+var (
+	upgradeRate      = ratelimit.Policy{Burst: 30, Interval: time.Second}
+	typingUserRate   = ratelimit.Policy{Burst: 4, Interval: time.Second}
+	typingRoomRate   = ratelimit.Policy{Burst: 1, Interval: typingChannelInterval}
+	presenceUserRate = ratelimit.Policy{Burst: 12, Interval: time.Second}
 )
 
 // MessageType mirrors the event type discriminator used on the wire.
@@ -68,11 +81,13 @@ type Client struct {
 	closeOnce         sync.Once
 	session           atomic.Pointer[gtwauth.Session]
 	lastHeartbeat     time.Time
-	userID            int64         // Authenticated user ID (0 if unauthorized).
-	connID            string        // Unique random UUID for this specific connection.
-	channelIDs        []int64       // List of channel IDs the user is currently subscribed to.
-	guildIDs          []int64       // List of guild IDs the user is currently subscribed to.
-	db                *sql.DB       // Postgres connection pool.
+	userID            int64   // Authenticated user ID (0 if unauthorized).
+	connID            string  // Unique random UUID for this specific connection.
+	channelIDs        []int64 // List of channel IDs the user is currently subscribed to.
+	guildIDs          []int64 // List of guild IDs the user is currently subscribed to.
+	db                *sql.DB // Postgres connection pool.
+	limiter           ratelimit.Limiter
+	nextInbound       time.Time     // read-pump owned data and control frame allowance
 	rdb               *redis.Client // Redis connection pool.
 	cookieToken       string        // Session cookie captured at upgrade.
 	browserClient     bool
@@ -84,8 +99,25 @@ type Client struct {
 // ServeWS upgrades an HTTP connection to WebSocket and starts read/write pumps.
 // Browsers always supply an Origin; origin-less native clients can authenticate
 // using explicit credentials in IDENTIFY.
-func ServeWS(hub *Hub, db *sql.DB, rdb *redis.Client, cookieName string, allowedOrigins map[string]bool, w http.ResponseWriter, r *http.Request) {
+func ServeWS(hub *Hub, db *sql.DB, rdb *redis.Client, limiter ratelimit.Limiter, cookieName string, allowedOrigins map[string]bool, trustedProxies []netip.Prefix, w http.ResponseWriter, r *http.Request) {
 	origin := r.Header.Get("Origin")
+	if origin != "" && (origin == "null" || !allowedOrigins[origin]) {
+		http.Error(w, "untrusted origin", http.StatusForbidden)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 500*time.Millisecond)
+	decision, err := limiter.Allow(ctx, "gateway-upgrade", ratelimit.ProxyIPSubject(r.RemoteAddr, r.Header.Get("X-Real-IP"), trustedProxies), upgradeRate)
+	cancel()
+	if err != nil {
+		w.Header().Set("Retry-After", "1")
+		http.Error(w, "request limit temporarily unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if !decision.Allowed {
+		w.Header().Set("Retry-After", strconv.Itoa(max(1, int(math.Ceil(decision.RetryAfter.Seconds())))))
+		http.Error(w, "too many requests", http.StatusTooManyRequests)
+		return
+	}
 	upgrader := websocket.Upgrader{
 		ReadBufferSize:  1024,
 		WriteBufferSize: 1024,
@@ -111,6 +143,7 @@ func ServeWS(hub *Hub, db *sql.DB, rdb *redis.Client, cookieName string, allowed
 		done:            make(chan struct{}),
 		db:              db,
 		rdb:             rdb,
+		limiter:         limiter,
 		cookieToken:     cookieToken,
 		browserClient:   origin != "",
 		connID:          uuid.NewString(),
@@ -230,10 +263,22 @@ func (c *Client) readPump() {
 	}()
 
 	c.conn.SetReadLimit(maxMessageSize)
-	c.conn.SetReadDeadline(time.Now().Add(pongWait))
+	c.conn.SetReadDeadline(time.Now().Add(identifyWait))
 	c.conn.SetPongHandler(func(string) error {
-		c.conn.SetReadDeadline(time.Now().Add(pongWait))
+		if !c.allowInbound(time.Now()) {
+			return errors.New("inbound rate limit exceeded")
+		}
+		if c.userID != 0 {
+			return c.conn.SetReadDeadline(time.Now().Add(pongWait))
+		}
 		return nil
+	})
+	defaultPing := c.conn.PingHandler()
+	c.conn.SetPingHandler(func(data string) error {
+		if !c.allowInbound(time.Now()) {
+			return errors.New("inbound rate limit exceeded")
+		}
+		return defaultPing(data)
 	})
 
 	for {
@@ -249,11 +294,35 @@ func (c *Client) readPump() {
 			}
 			break
 		}
+		if !c.allowInbound(time.Now()) {
+			return
+		}
 		c.handleMessage(rawMsg)
 		if !c.isOpen() {
 			return
 		}
 	}
+}
+
+// Limit all inbound messages before parsing or handling them. The read pump
+// owns this clock, including ping and pong handlers, so no mutex is needed.
+func (c *Client) allowInbound(now time.Time) bool {
+	if c.nextInbound.After(now.Add((inboundBurst - 1) * inboundInterval)) {
+		c.closeWithCode(websocket.ClosePolicyViolation, "inbound rate limit exceeded")
+		return false
+	}
+	if c.nextInbound.Before(now) {
+		c.nextInbound = now
+	}
+	c.nextInbound = c.nextInbound.Add(inboundInterval)
+	return true
+}
+
+func (c *Client) allowSharedRate(ctx context.Context, scope, subject string, policy ratelimit.Policy) bool {
+	limitCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
+	decision, err := c.limiter.Allow(limitCtx, scope, subject, policy)
+	return err == nil && decision.Allowed
 }
 
 // writePump drains the send channel and writes to the WebSocket.
@@ -304,7 +373,10 @@ func (c *Client) handleMessage(raw []byte) {
 
 	switch msg.Op {
 	case "HEARTBEAT":
-		if c.userID != 0 && time.Since(c.lastHeartbeat) >= time.Second {
+		if c.userID == 0 {
+			return
+		}
+		if time.Since(c.lastHeartbeat) >= time.Second {
 			c.lastHeartbeat = time.Now()
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			valid := c.validateSession(ctx)
@@ -379,6 +451,9 @@ func (c *Client) handleIdentify(data json.RawMessage) {
 		}
 		return
 	}
+	if c.conn != nil {
+		_ = c.conn.SetReadDeadline(time.Now().Add(pongWait))
+	}
 	go c.expireSession(session)
 
 	// Update presence after registration; a closed connection must not mark itself online.
@@ -436,6 +511,10 @@ func (c *Client) handleTypingStart(data json.RawMessage) {
 	// even when the gateway has not received the permission invalidation yet.
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
+	userSubject := strconv.FormatInt(c.userID, 10)
+	if !c.allowSharedRate(ctx, "typing-user", userSubject, typingUserRate) || !c.allowSharedRate(ctx, "typing-room", userSubject+":"+strconv.FormatInt(payload.ChannelID, 10), typingRoomRate) {
+		return
+	}
 	if !c.validateSession(ctx) {
 		return
 	}
@@ -508,7 +587,15 @@ func (c *Client) handleRequestGuildPresence(data json.RawMessage) {
 			return
 		}
 	}
+	for guildID, last := range c.lastPresenceReq {
+		if now.Sub(last) >= 5*time.Second {
+			delete(c.lastPresenceReq, guildID)
+		}
+	}
 	c.lastPresenceReq[payload.GuildID] = now
+	if !c.allowSharedRate(context.Background(), "presence-user", strconv.FormatInt(c.userID, 10), presenceUserRate) {
+		return
+	}
 
 	// Check authorization in the same statement that reads the member list,
 	// even when the gateway has not yet received a membership invalidation.

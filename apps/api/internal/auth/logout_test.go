@@ -30,7 +30,7 @@ func TestLogoutRevokesAuthenticatedSession(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	handler := NewAuthHandler(nil, svc, cfg)
+	handler := NewAuthHandler(nil, svc, cfg, allowTestLimiter{})
 	response := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(response)
 	c.Request = httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
@@ -72,7 +72,7 @@ func TestLogoutRevocationErrors(t *testing.T) {
 		{"already deleted", ErrSessionNotFound, http.StatusOK},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h := NewAuthHandler(nil, failedLogoutService{err: tc.err}, &config.Config{SessionCookieName: "test_session"})
+			h := NewAuthHandler(nil, failedLogoutService{err: tc.err}, &config.Config{SessionCookieName: "test_session"}, allowTestLimiter{})
 			response := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(response)
 			c.Request = httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
@@ -91,7 +91,7 @@ func TestLogoutRevocationErrors(t *testing.T) {
 
 func TestBearerLogoutPreservesUnrelatedCookie(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	h := NewAuthHandler(nil, failedLogoutService{}, &config.Config{SessionCookieName: "test_session"})
+	h := NewAuthHandler(nil, failedLogoutService{}, &config.Config{SessionCookieName: "test_session"}, allowTestLimiter{})
 	response := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(response)
 	c.Request = httptest.NewRequest(http.MethodPost, "/auth/logout", nil)

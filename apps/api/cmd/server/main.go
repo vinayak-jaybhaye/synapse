@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log/slog"
+	"net/http"
 	"os"
 	"time"
 
@@ -28,6 +29,7 @@ import (
 	"github.com/synapse/api/internal/snowflake"
 	"github.com/synapse/api/internal/users"
 	"github.com/synapse/api/internal/voice"
+	"github.com/synapse/ratelimit"
 	"github.com/synapse/safelog"
 )
 
@@ -41,7 +43,7 @@ func main() {
 	// 2. Load Configuration
 	cfg, err := config.LoadConfig()
 	if err != nil {
-		slog.Error("Invalid ALLOWED_ORIGINS configuration: expected comma-separated exact HTTP origins", "err", err)
+		slog.Error("Invalid API configuration", "err", err)
 		os.Exit(1)
 	}
 
@@ -151,7 +153,8 @@ func main() {
 	voiceHandler := voice.NewHandler(voiceService)
 
 	// 7. Instantiate Handlers
-	authHandler := auth.NewAuthHandler(authService, sessionService, cfg)
+	limiter := ratelimit.NewRedis(db.Redis)
+	authHandler := auth.NewAuthHandler(authService, sessionService, cfg, limiter)
 	userHandler := users.NewHandler(userService)
 	roleHandler := roles.NewHandler(roleService)
 	guildHandler := guilds.NewHandler(guildService)
@@ -163,6 +166,10 @@ func main() {
 	// 8. Setup HTTP Engine
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
+	if err := r.SetTrustedProxies(cfg.TrustedProxyCIDRs); err != nil {
+		slog.Error("Invalid trusted proxy configuration", "err", err)
+		os.Exit(1)
+	}
 
 	// Apply Middlewares
 	r.Use(middleware.LoggingMiddleware())
@@ -174,6 +181,7 @@ func main() {
 		r,
 		sessionService,
 		cfg,
+		limiter,
 		authHandler,
 		userHandler,
 		guildHandler,
@@ -188,11 +196,16 @@ func main() {
 		auditHandler,
 	)
 
+	server := &http.Server{
+		Addr: ":" + cfg.Port, Handler: r,
+		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
+		WriteTimeout: 90 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 * 1024,
+	}
 	certFile := os.Getenv("TLS_CERT_FILE")
 	keyFile := os.Getenv("TLS_KEY_FILE")
 	if certFile != "" && keyFile != "" {
 		slog.Info("Synapse Core HTTPS API server running", "port", cfg.Port)
-		if err := r.RunTLS(":"+cfg.Port, certFile, keyFile); err != nil {
+		if err := server.ListenAndServeTLS(certFile, keyFile); err != nil {
 			slog.Error("Server failed to run TLS", "err", err)
 			os.Exit(1)
 		}
@@ -200,7 +213,7 @@ func main() {
 	}
 
 	slog.Info("Synapse Core HTTP API server running", "port", cfg.Port)
-	if err := r.Run(":" + cfg.Port); err != nil {
+	if err := server.ListenAndServe(); err != nil {
 		slog.Error("Server failed to run", "err", err)
 		os.Exit(1)
 	}

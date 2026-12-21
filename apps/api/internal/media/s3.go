@@ -65,6 +65,7 @@ func (s *s3Storage) PresignPut(ctx context.Context, key string, contentType stri
 		Key:           aws.String(key),
 		ContentType:   aws.String(contentType),
 		ContentLength: aws.Int64(size),
+		IfNoneMatch:   aws.String("*"),
 	}, s3.WithPresignExpires(expires))
 	if err != nil {
 		slog.Error("Failed to generate presigned PUT URL", "err", err)

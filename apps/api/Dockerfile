@@ -3,6 +3,7 @@ WORKDIR /workspace/apps/api
 COPY packages/permissions/ /workspace/packages/permissions/
 COPY packages/httpauth/ /workspace/packages/httpauth/
 COPY packages/safelog/ /workspace/packages/safelog/
+COPY packages/ratelimit/ /workspace/packages/ratelimit/
 COPY apps/api/go.mod apps/api/go.sum ./
 RUN go mod download || true
 COPY apps/api/ .

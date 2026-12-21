@@ -12,7 +12,14 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/synapse/api/internal/config"
 	"github.com/synapse/httpauth"
+	"github.com/synapse/ratelimit"
 )
+
+type allowTestLimiter struct{}
+
+func (allowTestLimiter) Allow(context.Context, string, string, ratelimit.Policy) (ratelimit.Decision, error) {
+	return ratelimit.Decision{Allowed: true}, nil
+}
 
 type browserAuthService struct {
 	SessionService
@@ -56,7 +63,7 @@ func TestBrowserAuthenticationDoesNotReturnBearerToken(t *testing.T) {
 		} {
 			t.Run(route.path+"/"+tc.name, func(t *testing.T) {
 				service := &browserAuthService{}
-				h := NewAuthHandler(nil, service, &config.Config{SessionCookieName: "session_token", SessionCookieSecure: true, SessionTTL: time.Hour})
+				h := NewAuthHandler(nil, service, &config.Config{SessionCookieName: "session_token", SessionCookieSecure: true, SessionTTL: time.Hour}, allowTestLimiter{})
 				r := gin.New()
 				r.POST("/login", h.Login)
 				r.POST("/register", h.Register)

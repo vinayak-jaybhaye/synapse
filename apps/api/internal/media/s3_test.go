@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -41,19 +43,20 @@ func TestS3VerifyAndPromoteUpload(t *testing.T) {
 		}
 		_, _ = client.DeleteBucket(context.Background(), &s3.DeleteBucketInput{Bucket: aws.String(bucket)})
 	}()
-	put := func(url, contentType string, data []byte) {
+	put := func(url, contentType string, data []byte, wantStatus int) {
 		t.Helper()
 		req, err := http.NewRequestWithContext(ctx, http.MethodPut, url, bytes.NewReader(data))
 		if err != nil {
 			t.Fatal(err)
 		}
 		req.Header.Set("Content-Type", contentType)
+		req.Header.Set("If-None-Match", "*")
 		response, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer response.Body.Close()
-		if response.StatusCode != http.StatusOK {
+		if response.StatusCode != wantStatus {
 			body, _ := io.ReadAll(io.LimitReader(response.Body, 1024))
 			t.Fatalf("PUT failed (%d): %s", response.StatusCode, body)
 		}
@@ -88,7 +91,7 @@ func TestS3VerifyAndPromoteUpload(t *testing.T) {
 					t.Fatal(err)
 				}
 			} else {
-				put(resp.UploadURL, tc.contentType, tc.data)
+				put(resp.UploadURL, tc.contentType, tc.data, http.StatusOK)
 			}
 			_, err = svc.MarkUploadComplete(ctx, resp.UploadID, 1)
 			if err != tc.want {
@@ -108,8 +111,11 @@ func TestS3VerifyAndPromoteUpload(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			put(resp.UploadURL, "image/png", bytes.Repeat([]byte("x"), len(testPNG)))
-			// Reusing the PUT URL can change the staging object, never the final media.
+			put(resp.UploadURL, "image/png", bytes.Repeat([]byte("x"), len(testPNG)), http.StatusPreconditionFailed)
+			// Even a privileged overwrite of staging never changes the final media.
+			if _, err := client.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String(bucket), Key: aws.String(repo.upload.UploadKey), ContentType: aws.String("image/png"), Body: bytes.NewReader(bytes.Repeat([]byte("x"), len(testPNG)))}); err != nil {
+				t.Fatal(err)
+			}
 			after, err := storage.HeadObject(ctx, resp.ObjectKey)
 			if err != nil || after.ETag != final.ETag {
 				t.Fatalf("verified object changed after replay: %v", err)
@@ -121,5 +127,34 @@ func TestS3VerifyAndPromoteUpload(t *testing.T) {
 				t.Fatalf("verified upload retry failed: %v", err)
 			}
 		})
+	}
+}
+
+func TestPresignedPutBindsDeclaredSize(t *testing.T) {
+	ctx := context.Background()
+	storage, err := NewS3Storage(ctx, &appconfig.Config{AWSRegion: "us-east-1", AWSAccessKeyID: "test", AWSSecretAccessKey: "test", S3Bucket: "test-bucket", S3Endpoint: "http://127.0.0.1:4566", S3UsePathStyle: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := storage.PresignPut(ctx, "pending-uploads/test", "image/png", 123, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed := strings.Split(parsed.Query().Get("X-Amz-SignedHeaders"), ";")
+	for _, required := range []string{"content-length", "if-none-match"} {
+		found := false
+		for _, header := range signed {
+			if header == required {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("presigned upload does not bind %s", required)
+		}
 	}
 }

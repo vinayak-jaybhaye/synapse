@@ -13,10 +13,17 @@ import (
 	"github.com/DATA-DOG/go-sqlmock"
 	gtwauth "github.com/synapse/gateway/internal/auth"
 	"github.com/synapse/permissions"
+	"github.com/synapse/ratelimit"
 )
 
+type allowTestLimiter struct{}
+
+func (allowTestLimiter) Allow(context.Context, string, string, ratelimit.Policy) (ratelimit.Decision, error) {
+	return ratelimit.Decision{Allowed: true}, nil
+}
+
 func testClient(hub *Hub, userID int64, channels, guilds []int64) *Client {
-	client := &Client{hub: hub, userID: userID, send: make(chan outboundFrame, 16), done: make(chan struct{})}
+	client := &Client{hub: hub, userID: userID, limiter: allowTestLimiter{}, send: make(chan outboundFrame, 16), done: make(chan struct{})}
 	session := testSession(userID)
 	client.session.Store(&session)
 	hub.mu.Lock()

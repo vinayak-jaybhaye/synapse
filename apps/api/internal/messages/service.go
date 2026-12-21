@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strconv"
 	"time"
+	"unicode/utf8"
 
 	"github.com/redis/go-redis/v9"
 	"github.com/synapse/api/internal/audit"
@@ -118,6 +119,9 @@ func (s *service) GetMessages(ctx context.Context, channelID, userID, beforeID i
 
 func (s *service) SendMessage(ctx context.Context, channelID, userID int64, req *CreateMessageRequest) (*MessageResponse, error) {
 	// 1. Content and Attachment Validation
+	if len(req.AttachmentUploadIDs) > 10 || len(req.Mentions) > 100 {
+		return nil, errors.NewBadRequest("message exceeds attachment or mention limit")
+	}
 	hasContent := len(req.Content) > 0
 	hasAttachments := len(req.AttachmentUploadIDs) > 0
 
@@ -393,6 +397,9 @@ func (s *service) SyncReadState(ctx context.Context, channelID, userID, lastRead
 }
 
 func (s *service) AddMessageReaction(ctx context.Context, channelID, messageID, userID int64, emoji string) error {
+	if emoji == "" || !utf8.ValidString(emoji) || utf8.RuneCountInString(emoji) > 32 {
+		return errors.NewBadRequest("invalid reaction emoji")
+	}
 	ch, err := s.verifyChannelAccess(ctx, channelID, userID, permissions.VIEW_CHANNEL, permissions.ADD_REACTIONS)
 	if err != nil {
 		return err
@@ -468,6 +475,9 @@ func (s *service) AddMessageReaction(ctx context.Context, channelID, messageID, 
 }
 
 func (s *service) RemoveMessageReaction(ctx context.Context, channelID, messageID, userID int64, emoji string) error {
+	if emoji == "" || !utf8.ValidString(emoji) || utf8.RuneCountInString(emoji) > 32 {
+		return errors.NewBadRequest("invalid reaction emoji")
+	}
 	_, err := s.verifyChannelAccess(ctx, channelID, userID, permissions.VIEW_CHANNEL)
 	if err != nil {
 		return err

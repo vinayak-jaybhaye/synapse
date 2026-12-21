@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/synapse/httpauth"
+	"github.com/synapse/ratelimit"
 )
 
 type Config struct {
@@ -43,7 +44,8 @@ type Config struct {
 	SessionTTL          time.Duration
 
 	// CORS Configuration
-	AllowedOrigins map[string]bool
+	AllowedOrigins    map[string]bool
+	TrustedProxyCIDRs []string
 }
 
 func LoadConfig() (*Config, error) {
@@ -155,6 +157,15 @@ func LoadConfig() (*Config, error) {
 		return nil, err
 	}
 
+	prefixes, err := ratelimit.ParseProxyCIDRs(os.Getenv("API_TRUSTED_PROXY_CIDRS"))
+	if err != nil {
+		return nil, fmt.Errorf("API_TRUSTED_PROXY_CIDRS: %w", err)
+	}
+	var trustedProxyCIDRs []string
+	for _, prefix := range prefixes {
+		trustedProxyCIDRs = append(trustedProxyCIDRs, prefix.String())
+	}
+
 	awsAccessKeyID := os.Getenv("AWS_ACCESS_KEY_ID")
 	if awsAccessKeyID == "" {
 		awsAccessKeyID = "test"
@@ -203,6 +214,7 @@ func LoadConfig() (*Config, error) {
 		SessionCookieSecure: sessionCookieSecure,
 		SessionTTL:          sessionTTL,
 		AllowedOrigins:      allowedOrigins,
+		TrustedProxyCIDRs:   trustedProxyCIDRs,
 	}, nil
 }
 

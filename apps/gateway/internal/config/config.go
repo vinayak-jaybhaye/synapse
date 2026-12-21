@@ -3,9 +3,11 @@ package config
 import (
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"os"
 
 	"github.com/synapse/httpauth"
+	"github.com/synapse/ratelimit"
 )
 
 // Config holds all environmental configuration variables needed by the Gateway.
@@ -21,6 +23,7 @@ type Config struct {
 	DBSSLMode         string // PostgreSQL SSL mode setting.
 	SessionCookieName string // Cookie key name holding the session token.
 	AllowedOrigins    map[string]bool
+	TrustedProxyCIDRs []netip.Prefix
 }
 
 // requireEnv fetches the environment variable or fails fast if missing.
@@ -41,6 +44,16 @@ func Load() *Config {
 		slog.Error("Invalid ALLOWED_ORIGINS configuration: expected comma-separated exact HTTP origins", "err", err)
 		os.Exit(1)
 	}
+	proxyCIDRs, configured := os.LookupEnv("GATEWAY_TRUSTED_PROXY_CIDRS")
+	if !configured {
+		proxyCIDRs = "127.0.0.1/32,::1/128"
+	} // bundled nginx uses loopback
+	trustedProxies, err := ratelimit.ParseProxyCIDRs(proxyCIDRs)
+	if err != nil {
+		slog.Error("Invalid GATEWAY_TRUSTED_PROXY_CIDRS configuration")
+		os.Exit(1)
+	}
+
 	return &Config{
 		Port:              requireEnv("GATEWAY_PORT"),
 		RedisHost:         requireEnv("REDIS_HOST"),
@@ -53,6 +66,7 @@ func Load() *Config {
 		DBSSLMode:         requireEnv("POSTGRES_SSLMODE"),
 		SessionCookieName: requireEnv("SESSION_COOKIE_NAME"),
 		AllowedOrigins:    allowedOrigins,
+		TrustedProxyCIDRs: trustedProxies,
 	}
 }
 

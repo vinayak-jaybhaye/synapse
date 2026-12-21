@@ -72,6 +72,7 @@ export const mediaApi = {
     await axios.put(targetUrl, file, {
       headers: {
         "Content-Type": file.type || "application/octet-stream",
+        "If-None-Match": "*",
       },
       onUploadProgress,
       signal: getAccountSignal(),

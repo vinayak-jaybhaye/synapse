@@ -237,3 +237,26 @@ func TestPlainTextSignatureCompatibility(t *testing.T) {
 		t.Fatal("binary image accepted as text")
 	}
 }
+
+func TestCancelRetainsPrivateStagingUntilExpiry(t *testing.T) {
+	key := "attachments/10/11111111-1111-1111-1111-111111111111.png"
+	repo := &uploadRepository{upload: &PendingUpload{ID: 1, UserID: 1, ObjectKey: key, UploadKey: "pending-uploads/" + key, Status: StatusUploaded}, available: true}
+	store := &recordedDeleteStorage{}
+	svc := NewService(store, repo)
+	if err := svc.CancelUpload(context.Background(), 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.deleted) != 1 || store.deleted[0] != key || repo.deleted != 0 {
+		t.Fatalf("cancel removed the private staging object or its cleanup record")
+	}
+}
+
+type recordedDeleteStorage struct {
+	Storage
+	deleted []string
+}
+
+func (s *recordedDeleteStorage) Delete(_ context.Context, key string) error {
+	s.deleted = append(s.deleted, key)
+	return nil
+}

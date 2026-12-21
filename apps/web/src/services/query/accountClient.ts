@@ -17,7 +17,7 @@ export function createAccountQueryClient(sessionVersion: number): QueryClient {
       queries: {
         staleTime: 30 * 1000,
         refetchOnWindowFocus: false,
-        retry: 1,
+        retry: (failureCount, error) => failureCount < 1 && normalizeError(error).status !== 429,
       },
     },
   });

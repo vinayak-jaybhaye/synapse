@@ -9,6 +9,7 @@ import (
 	"github.com/synapse/api/internal/config"
 	"github.com/synapse/api/internal/guilds"
 	"github.com/synapse/api/internal/invites"
+	"github.com/synapse/api/internal/limits"
 	"github.com/synapse/api/internal/media"
 	"github.com/synapse/api/internal/messages"
 	"github.com/synapse/api/internal/middleware"
@@ -16,12 +17,14 @@ import (
 	"github.com/synapse/api/internal/roles"
 	"github.com/synapse/api/internal/users"
 	"github.com/synapse/api/internal/voice"
+	"github.com/synapse/ratelimit"
 )
 
 func SetupRoutes(
 	r *gin.Engine,
 	sessionService auth.SessionService,
 	cfg *config.Config,
+	limiter ratelimit.Limiter,
 	authHandler *auth.AuthHandler,
 	userHandler *users.Handler,
 	guildHandler *guilds.Handler,
@@ -42,23 +45,34 @@ func SetupRoutes(
 	})
 
 	v1 := r.Group("/api/v1")
+	v1.Use(limits.URI)
+	// The general IP budget precedes session validation. Dedicated endpoint
+	// budgets remain enforced even when this broad guard is allowed to fail open.
+	ipBudget := limits.IP(limiter, "api-ip", limits.GeneralIP, true)
+	userBudget := limits.User(limiter, "api-user", limits.GeneralUser, true)
+	messageWrite := limits.User(limiter, "message-write", limits.MessageWrite, false)
+	messageRead := limits.User(limiter, "message-read", limits.MessageRead, false)
+	inviteBudget := limits.User(limiter, "invite", limits.Invite, false)
+	mediaUpload := limits.User(limiter, "media-upload", limits.MediaUpload, false)
+	mediaComplete := limits.User(limiter, "media-complete", limits.MediaComplete, false)
+	settingsBudget := limits.User(limiter, "media-settings", limits.Settings, false)
 
 	// Authentication (Unprotected)
 	authGroup := v1.Group("/auth")
 	{
-		authGroup.POST("/register", authHandler.Register)
-		authGroup.POST("/login", authHandler.Login)
+		authGroup.POST("/register", ipBudget, limits.IP(limiter, "register-ip", limits.RegisterIP, false), limits.Body(limits.AuthBodyBytes), authHandler.Register)
+		authGroup.POST("/login", ipBudget, limits.IP(limiter, "login-ip", limits.LoginIP, false), limits.Body(limits.AuthBodyBytes), authHandler.Login)
 	}
-	v1.POST("/auth/logout", middleware.LogoutSessionMiddleware(sessionService, cfg.SessionCookieName), middleware.RequireSessionBinding, authHandler.Logout)
+	v1.POST("/auth/logout", ipBudget, limits.Body(limits.AuthBodyBytes), middleware.LogoutSessionMiddleware(sessionService, cfg.SessionCookieName), middleware.RequireSessionBinding, authHandler.Logout)
 	// Discovery is read-only and returns the cookie session's public ID.
-	v1.GET("/auth/session", middleware.SessionMiddleware(sessionService, cfg.SessionCookieName), authHandler.SessionIdentity)
+	v1.GET("/auth/session", ipBudget, limits.Body(0), middleware.SessionMiddleware(sessionService, cfg.SessionCookieName), authHandler.SessionIdentity)
 	// HTML media elements cannot set custom headers; bind the read-only download
 	// to the public session ID without including the authentication token in URLs.
-	v1.GET("/channels/:channelID/attachments/:attachmentID", middleware.SessionMiddleware(sessionService, cfg.SessionCookieName), middleware.RequireAttachmentSessionBinding, messageHandler.DownloadAttachment)
+	v1.GET("/channels/:channelID/attachments/:attachmentID", ipBudget, limits.Body(0), middleware.SessionMiddleware(sessionService, cfg.SessionCookieName), middleware.RequireAttachmentSessionBinding, userBudget, limits.User(limiter, "attachment-download", limits.AttachmentDownload, false), messageHandler.DownloadAttachment)
 
 	// Protected Routes Group
 	protected := v1.Group("/")
-	protected.Use(middleware.SessionMiddleware(sessionService, cfg.SessionCookieName), middleware.RequireSessionBinding)
+	protected.Use(ipBudget, middleware.SessionMiddleware(sessionService, cfg.SessionCookieName), middleware.RequireSessionBinding, userBudget, limits.Body(limits.APIBodyBytes))
 	{
 		// Session & Device Management
 		protected.POST("/auth/logout-all", authHandler.LogoutAll)
@@ -72,13 +86,13 @@ func SetupRoutes(
 		protected.DELETE("/users/@me/sessions/:id", authHandler.DeleteSession)
 		// Users
 		protected.GET("/users/@me", userHandler.GetMe)
-		protected.PATCH("/users/@me", userHandler.UpdateProfile)
+		protected.PATCH("/users/@me", settingsBudget, userHandler.UpdateProfile)
 		protected.GET("/users/@me/guilds", userHandler.GetMeGuilds)
 		protected.GET("/users/@me/dms", userHandler.GetDMs)
-		protected.GET("/users/search", userHandler.SearchUsers)
+		protected.GET("/users/search", limits.User(limiter, "user-search", limits.UserSearch, false), userHandler.SearchUsers)
 		protected.GET("/users/:userId/profile", userHandler.GetProfile)
-		protected.POST("/users/@me/avatars/upload-url", userHandler.GenerateAvatarUploadURL)
-		protected.POST("/users/@me/banners/upload-url", userHandler.GenerateBannerUploadURL)
+		protected.POST("/users/@me/avatars/upload-url", mediaUpload, userHandler.GenerateAvatarUploadURL)
+		protected.POST("/users/@me/banners/upload-url", mediaUpload, userHandler.GenerateBannerUploadURL)
 		protected.POST("/dms", userHandler.CreateDM)
 
 		// Blocks
@@ -102,15 +116,15 @@ func SetupRoutes(
 		// Guilds
 		protected.POST("/guilds", guildHandler.CreateGuild)
 		protected.GET("/guilds/:guildID", guildHandler.GetGuild)
-		protected.PATCH("/guilds/:guildID", guildHandler.UpdateGuild)
+		protected.PATCH("/guilds/:guildID", settingsBudget, guildHandler.UpdateGuild)
 		protected.GET("/guilds/:guildID/members", guildHandler.GetGuildMembers)
 		protected.PATCH("/guilds/:guildID/members/:userID", guildHandler.PatchGuildMember)
 		protected.DELETE("/guilds/:guildID/members/:userID", guildHandler.KickMember)
 		protected.POST("/guilds/:guildID/bans/:userID", guildHandler.BanMember)
 		protected.GET("/guilds/:guildID/bans", guildHandler.GetBans)
 		protected.DELETE("/guilds/:guildID/bans/:userID", guildHandler.UnbanMember)
-		protected.POST("/guilds/:guildID/icons/upload-url", guildHandler.GenerateIconUploadURL)
-		protected.POST("/guilds/:guildID/banners/upload-url", guildHandler.GenerateBannerUploadURL)
+		protected.POST("/guilds/:guildID/icons/upload-url", mediaUpload, guildHandler.GenerateIconUploadURL)
+		protected.POST("/guilds/:guildID/banners/upload-url", mediaUpload, guildHandler.GenerateBannerUploadURL)
 		protected.GET("/guilds/:guildID/audit-logs", auditHandler.GetGuildAuditLogs)
 
 		// Roles
@@ -133,28 +147,28 @@ func SetupRoutes(
 		protected.DELETE("/channels/:channelID/permissions/:roleID", channelHandler.DeleteRoleOverride)
 
 		// Messages
-		protected.GET("/channels/:channelID/messages", messageHandler.GetMessages)
-		protected.POST("/channels/:channelID/messages", messageHandler.SendMessage)
-		protected.PATCH("/channels/:channelID/messages/:messageID", messageHandler.EditMessage)
-		protected.DELETE("/channels/:channelID/messages/:messageID", messageHandler.DeleteMessage)
-		protected.POST("/channels/:channelID/read", messageHandler.SyncReadState)
-		protected.POST("/channels/:channelID/attachments/upload-url", messageHandler.GenerateAttachmentUploadURL)
+		protected.GET("/channels/:channelID/messages", messageRead, messageHandler.GetMessages)
+		protected.POST("/channels/:channelID/messages", messageWrite, messageHandler.SendMessage)
+		protected.PATCH("/channels/:channelID/messages/:messageID", messageWrite, messageHandler.EditMessage)
+		protected.DELETE("/channels/:channelID/messages/:messageID", messageWrite, messageHandler.DeleteMessage)
+		protected.POST("/channels/:channelID/read", limits.User(limiter, "read-marker", limits.ReadMarker, false), messageHandler.SyncReadState)
+		protected.POST("/channels/:channelID/attachments/upload-url", mediaUpload, messageHandler.GenerateAttachmentUploadURL)
 
 		// Reactions
-		protected.PUT("/channels/:channelID/messages/:messageID/reactions/:emoji", messageHandler.PutReaction)
-		protected.DELETE("/channels/:channelID/messages/:messageID/reactions/:emoji", messageHandler.DeleteReaction)
+		protected.PUT("/channels/:channelID/messages/:messageID/reactions/:emoji", messageWrite, messageHandler.PutReaction)
+		protected.DELETE("/channels/:channelID/messages/:messageID/reactions/:emoji", messageWrite, messageHandler.DeleteReaction)
 
 		// Invites
-		protected.POST("/guilds/:guildID/invites", inviteHandler.CreateInvite)
-		protected.GET("/guilds/:guildID/invites", inviteHandler.GetGuildInvites)
-		protected.DELETE("/guilds/:guildID/invites/:code", inviteHandler.DeleteInvite)
-		protected.GET("/invites/:code", inviteHandler.GetInvite)
-		protected.POST("/invites/:code/join", inviteHandler.JoinGuild)
-		protected.DELETE("/invites/:code", inviteHandler.DeleteInvite)
+		protected.POST("/guilds/:guildID/invites", inviteBudget, inviteHandler.CreateInvite)
+		protected.GET("/guilds/:guildID/invites", inviteBudget, inviteHandler.GetGuildInvites)
+		protected.DELETE("/guilds/:guildID/invites/:code", inviteBudget, inviteHandler.DeleteInvite)
+		protected.GET("/invites/:code", inviteBudget, inviteHandler.GetInvite)
+		protected.POST("/invites/:code/join", inviteBudget, inviteHandler.JoinGuild)
+		protected.DELETE("/invites/:code", inviteBudget, inviteHandler.DeleteInvite)
 
 		// Media
-		protected.POST("/media/uploads/:uploadID/complete", mediaHandler.MarkUploadComplete)
-		protected.DELETE("/media/uploads/:uploadID", mediaHandler.CancelUpload)
+		protected.POST("/media/uploads/:uploadID/complete", mediaComplete, mediaHandler.MarkUploadComplete)
+		protected.DELETE("/media/uploads/:uploadID", mediaComplete, mediaHandler.CancelUpload)
 
 		// Voice
 		protected.POST("/channels/:channelID/voice/join", voiceHandler.JoinVoice)
@@ -170,5 +184,5 @@ func SetupRoutes(
 	}
 
 	// LiveKit Webhook — unauthenticated (signature verified internally)
-	v1.POST("/voice/webhook", voiceHandler.Webhook)
+	v1.POST("/voice/webhook", limits.Body(limits.WebhookBodyBytes), voiceHandler.Webhook)
 }

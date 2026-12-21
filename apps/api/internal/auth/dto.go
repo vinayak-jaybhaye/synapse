@@ -4,21 +4,21 @@ import "time"
 
 type RegisterRequest struct {
 	Username   string  `json:"username" binding:"required,min=3,max=32"`
-	Email      string  `json:"email" binding:"required,email"`
+	Email      string  `json:"email" binding:"required,email,max=255"`
 	Password   string  `json:"password" binding:"required,min=8"`
-	DeviceID   string  `json:"device_id" binding:"required"`
-	Platform   string  `json:"platform" binding:"required"`
-	DeviceName *string `json:"device_name,omitempty"`
-	PushToken  *string `json:"push_token,omitempty"`
+	DeviceID   string  `json:"device_id" binding:"required,max=128"`
+	Platform   string  `json:"platform" binding:"required,max=32"`
+	DeviceName *string `json:"device_name,omitempty" binding:"omitempty,max=100"`
+	PushToken  *string `json:"push_token,omitempty" binding:"omitempty,max=2048"`
 }
 
 type LoginRequest struct {
-	Email      string  `json:"email" binding:"required,email"`
+	Email      string  `json:"email" binding:"required,email,max=255"`
 	Password   string  `json:"password" binding:"required"`
-	DeviceID   string  `json:"device_id" binding:"required"`
-	Platform   string  `json:"platform" binding:"required"`
-	DeviceName *string `json:"device_name,omitempty"`
-	PushToken  *string `json:"push_token,omitempty"`
+	DeviceID   string  `json:"device_id" binding:"required,max=128"`
+	Platform   string  `json:"platform" binding:"required,max=32"`
+	DeviceName *string `json:"device_name,omitempty" binding:"omitempty,max=100"`
+	PushToken  *string `json:"push_token,omitempty" binding:"omitempty,max=2048"`
 }
 
 type AuthResponse struct {

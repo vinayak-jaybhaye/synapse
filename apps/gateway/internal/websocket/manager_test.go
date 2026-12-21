@@ -11,6 +11,7 @@ import (
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/redis/go-redis/v9"
 	"github.com/synapse/permissions"
+	"github.com/synapse/ratelimit"
 )
 
 type typingPublishRecorder struct {
@@ -254,5 +255,61 @@ func TestIdleConnectionExpiresAtSessionDeadline(t *testing.T) {
 	}
 	if hub.canDeliver(client, outboundFrame{}) {
 		t.Fatal("expired session can receive queued events")
+	}
+}
+
+// This limiter models the shared account allowance: the second connection's
+// attempt is rejected without making another authorization query.
+type sharedTypingLimiter struct{ userAttempts int }
+
+func (l *sharedTypingLimiter) Allow(_ context.Context, scope, subject string, _ ratelimit.Policy) (ratelimit.Decision, error) {
+	if scope == "typing-user" {
+		l.userAttempts++
+		return ratelimit.Decision{Allowed: l.userAttempts == 1}, nil
+	}
+	return ratelimit.Decision{Allowed: true}, nil
+}
+func TestTypingLimitSharedAcrossConnections(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	hub := NewHub(db)
+	first := testClient(hub, 1, []int64{100}, nil)
+	second := testClient(hub, 1, []int64{100}, nil)
+	limiter := &sharedTypingLimiter{}
+	for _, c := range []*Client{first, second} {
+		c.db = db
+		c.limiter = limiter
+		c.lastTyping = make(map[int64]time.Time)
+	}
+	expectActiveSessions(mock, 1)
+	mock.ExpectQuery(regexp.QuoteMeta(typingPermissionRowsQuery)).WithArgs("{1}", int64(100)).WillReturnRows(snapshotRows())
+	first.handleTypingStart(json.RawMessage(`{"channel_id":"100"}`))
+	second.handleTypingStart(json.RawMessage(`{"channel_id":"100"}`))
+	if limiter.userAttempts != 2 {
+		t.Fatal("second connection missed shared allowance")
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestConnectionInboundLimit(t *testing.T) {
+	c := &Client{done: make(chan struct{})}
+	now := time.Now()
+	for i := 0; i < inboundBurst; i++ {
+		if !c.allowInbound(now) {
+			t.Fatalf("burst rejected at %d", i)
+		}
+	}
+	if c.allowInbound(now) {
+		t.Fatal("oversized burst admitted")
+	}
+	select {
+	case <-c.done:
+	default:
+		t.Fatal("flooding connection was not closed")
 	}
 }

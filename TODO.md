@@ -15,7 +15,7 @@ Work through the phases in order of priority. Each phase has independently actio
 - [x] Add access checks to voice participant listing, voice joins and moderation operations. Verify channel type and visibility before granting LiveKit access.
 - [x] Validate message and attachment authorization, including `VIEW_CHANNEL`, `ATTACH_FILES`, upload ownership, category, channel scope and expiry.
 - [x] Verify uploaded objects in S3 before marking uploads complete. Enforce actual file sizes and content types and handle expired or missing objects.
-- [ ] Add rate limits and request-size limits for authentication, messaging, invites, typing events, user search and media uploads.
+- [x] Add rate limits and request-size limits for authentication, messaging, invites, typing events, user search and media uploads. See `docs/architecture/rate-limits.md`.
 - [ ] Review development credentials in `.env.example`, remove real-looking secrets, and rotate any exposed credentials that are still valid.
 - [ ] Add authorization regression tests for private channels, blocked users, role changes, session revocation and non-member access.
 - [ ] Reconcile active LiveKit access when channel permissions or membership change, including revocation of previously issued join credentials. Ensure LiveKit webhooks are configured across environments.

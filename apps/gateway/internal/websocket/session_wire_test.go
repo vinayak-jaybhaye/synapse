@@ -108,7 +108,7 @@ func TestWebSocketBrowserAuthentication(t *testing.T) {
 			defer clientConn.Close()
 			listener := &wireListener{conn: serverConn, done: make(chan struct{})}
 			server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				ServeWS(hub, db, rdb, "session", map[string]bool{trustedOrigin: true}, w, r)
+				ServeWS(hub, db, rdb, allowTestLimiter{}, "session", map[string]bool{trustedOrigin: true}, nil, w, r)
 			})}
 			go server.Serve(listener)
 			defer server.Close()

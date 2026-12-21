@@ -354,6 +354,10 @@ export default function MessageComposer({
 
   const processFiles = useCallback(
     (files: FileList | File[]) => {
+      if (pendingUploads.length + files.length > 10) {
+        useUIStore.getState().showToast("A message can have up to 10 attachments.", "error");
+        return;
+      }
       const newUploads: PendingUploadState[] = Array.from(files).map((file) => {
         const isImage = file.type.startsWith("image/");
         const isVideo = file.type.startsWith("video/");
@@ -369,7 +373,7 @@ export default function MessageComposer({
       setPendingUploads((prev) => [...prev, ...newUploads]);
       newUploads.forEach(startUpload);
     },
-    [startUpload],
+    [pendingUploads.length, startUpload],
   );
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
