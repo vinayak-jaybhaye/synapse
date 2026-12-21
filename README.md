@@ -78,3 +78,7 @@ make fmt        # Format all Go and web code
 make lint       # Lint all Go and web code
 make test       # Run all tests
 ```
+
+### PostgreSQL authorization regression tests
+
+Set `TEST_AUTHORIZATION_POSTGRES_DSN` to a connection string for a test PostgreSQL database with schema creation privileges and run `make test-authorization`. The API suite applies migrations in an isolated schema and drops that schema on completion. The gateway suite uses connection-local temporary tables. Both also run as part of `make test` when the test connection string is set.

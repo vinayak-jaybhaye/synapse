@@ -1,4 +1,4 @@
-.PHONY: help web api gateway dev check-env db-up db-down db-migrate reset-db fmt fmt-go fmt-web lint lint-go lint-web test test-go install-hooks pre-commit
+.PHONY: help web api gateway dev check-env db-up db-down db-migrate reset-db fmt fmt-go fmt-web lint lint-go lint-web test test-go test-authorization install-hooks pre-commit
 
 .DEFAULT_GOAL := help
 
@@ -37,6 +37,7 @@ help:
 	@echo "  fmt             - Format code"
 	@echo "  lint            - Lint code"
 	@echo "  test            - Run tests"
+	@echo "  test-authorization - Run PostgreSQL authorization regression tests"
 	@echo "  pre-commit      - Run all pre-commit checks"
 	@echo "  install-hooks   - Install git pre-commit hooks"
 
@@ -126,6 +127,11 @@ test-go:
 	cd apps/api && go test ./...
 	cd apps/gateway && go test ./...
 	cd apps/relay && go test ./...
+
+test-authorization:
+	@if [ -z "$$TEST_AUTHORIZATION_POSTGRES_DSN" ]; then echo "Set TEST_AUTHORIZATION_POSTGRES_DSN to a test PostgreSQL database." >&2; exit 1; fi
+	cd apps/api && go test ./internal/router -run '^TestPostgresAuthorizationRegression$$' -count=1
+	cd apps/gateway && go test ./internal/websocket -run '^TestPostgresGatewayAuthorizationRegression$$' -count=1
 
 # Git Hooks & Pre-commit
 install-hooks:
