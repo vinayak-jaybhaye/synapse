@@ -41,7 +41,7 @@ Before starting, copy `.env.example` to `.env` and configure the local environme
 
 Run `make check-env` to verify the required settings. If you already have a PostgreSQL volume, change the existing database role's password before updating `.env`; changing the environment variable alone does not change the password stored in PostgreSQL. For volumes initialized before TCP password authentication was required, update the existing `pg_hba.conf` host rules to use `scram-sha-256` and reload PostgreSQL. The initialization setting in Compose applies to new volumes. Restart the application services and recreate the LiveKit container after a credential rotation.
 
-**1. Start infrastructure** (PostgreSQL, Redis, LocalStack):
+**1. Start infrastructure** (PostgreSQL, Redis, LocalStack, and local LiveKit):
 ```sh
 make db-up
 ```
@@ -81,4 +81,14 @@ make test       # Run all tests
 
 ### PostgreSQL authorization regression tests
 
-Set `TEST_AUTHORIZATION_POSTGRES_DSN` to a connection string for a test PostgreSQL database with schema creation privileges and run `make test-authorization`. The API suite applies migrations in an isolated schema and drops that schema on completion. The gateway suite uses connection-local temporary tables. Both also run as part of `make test` when the test connection string is set.
+Set `TEST_AUTHORIZATION_POSTGRES_DSN` to a connection string for a test PostgreSQL database with schema creation privileges and run `make test-authorization`. The API suite applies migrations in an isolated schema and drops that schema on completion. The gateway and voice credential registry suites use connection-local temporary tables. They also run as part of `make test` when the test connection string is set.
+
+### Voice authorization and LiveKit deployment
+
+Run `make db-migrate` before starting the API to create the voice credential registry. Development uses `LIVEKIT_MODE=self-hosted`. Docker Compose binds LiveKit signaling to loopback and configures signed webhooks at `/api/v1/voice/webhook`. The API returns a public `/livekit` signaling URL, derived from `NEXT_PUBLIC_API_URL` or explicitly configured with `LIVEKIT_SIGNAL_URL`. LiveKit server-management traffic uses the private `LIVEKIT_URL`. For local LAN development, set `LIVEKIT_URL=ws://127.0.0.1:7880` and use `HOST_IP` for the public signaling URL. Keep the raw signaling listener accessible only to the backend in self-hosted deployments. The WebRTC media ports still need to be reachable by clients. If deploying behind a reverse proxy, route `/livekit/*` to the API with WebSocket upgrades enabled and avoid logging credential-bearing query strings.
+
+For LiveKit Cloud set `LIVEKIT_MODE=cloud` and configure `LIVEKIT_URL`, `LIVEKIT_API_KEY`, and `LIVEKIT_API_SECRET` for the project. In the [LiveKit dashboard](https://cloud.livekit.io/), configure a webhook pointing to the deployed API's `/api/v1/voice/webhook` endpoint and select the same signing key. Verify delivery after deployment. Cloud participant removals use an explicit token revocation cutoff. A speaking permission downgrade in Cloud disconnects the participant if a prior token could still publish audio, allowing them to obtain a new listener token. Self-hosted signaling checks current permissions and the credential generation before allowing the initial connection or reconnection. Backend reconciliation also checks LiveKit participants and outstanding credentials after permission changes and periodically every 15 seconds. Revocations are persisted before attempting removal so failed disconnects are retried and old credentials remain invalid after access is restored. Older credentials from before the registry are invalidated during rollout.
+
+LiveKit Cloud handles token revocation at the service. Self-hosted LiveKit cannot revoke signed tokens itself, so the private signaling listener and Synapse proxy are required for access enforcement. Webhooks are an additional line of defense and occur after media connection. Deployments must keep the webhook destination reachable and use the configured signing key. See [LiveKit token revocation](https://docs.livekit.io/frontends/reference/tokens-grants/#token-revocation) and [webhook configuration](https://docs.livekit.io/intro/basics/rooms-participants-tracks/webhooks-events/).
+
+To exercise a disposable self-hosted LiveKit instance, use the test signing key expected by `TestLiveKitSignalingAndWebhook` in `apps/api/internal/voice/signaling_integration_test.go`. Configure the instance's webhook destination at `http://127.0.0.1:<test-port>/api/v1/voice/webhook`, set `TEST_VOICE_LIVEKIT_URL` and `TEST_VOICE_WEBHOOK_ADDR` to the server URL and webhook listener address, and run `go test ./internal/voice -run TestLiveKitSignalingAndWebhook` from `apps/api`. Set `TEST_VOICE_REDIS_ADDR` to a disposable Redis instance to exercise permission invalidation delivery as well.

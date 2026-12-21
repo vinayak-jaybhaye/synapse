@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/synapse/httpauth"
@@ -34,6 +35,8 @@ type Config struct {
 
 	// LiveKit Configuration
 	LiveKitURL       string
+	LiveKitSignalURL string
+	LiveKitCloud     bool
 	LiveKitAPIKey    string
 	LiveKitAPISecret string
 	VoiceStateTTL    int // seconds; default 60
@@ -180,6 +183,56 @@ func LoadConfig() (*Config, error) {
 		return nil, fmt.Errorf("LIVEKIT_API_KEY and LIVEKIT_API_SECRET are required")
 	}
 
+	liveKitURL := os.Getenv("LIVEKIT_URL")
+	if liveKitURL == "" {
+		liveKitURL = "ws://127.0.0.1:7880"
+	}
+	liveKitHost, err := url.Parse(liveKitURL)
+	if err != nil || liveKitHost.Hostname() == "" || (liveKitHost.Scheme != "ws" && liveKitHost.Scheme != "wss") || liveKitHost.User != nil || liveKitHost.RawQuery != "" || liveKitHost.Fragment != "" || (liveKitHost.Path != "" && liveKitHost.Path != "/") {
+		return nil, fmt.Errorf("LIVEKIT_URL must be a ws(s) origin")
+	}
+	liveKitMode := os.Getenv("LIVEKIT_MODE")
+	if liveKitMode == "" {
+		liveKitMode = "self-hosted"
+		if strings.HasSuffix(strings.ToLower(liveKitHost.Hostname()), ".livekit.cloud") {
+			liveKitMode = "cloud"
+		}
+	}
+	if liveKitMode != "self-hosted" && liveKitMode != "cloud" {
+		return nil, fmt.Errorf("LIVEKIT_MODE must be self-hosted or cloud")
+	}
+	if liveKitMode == "cloud" && liveKitHost.Scheme != "wss" {
+		return nil, fmt.Errorf("LIVEKIT_MODE=cloud requires a secure wss LIVEKIT_URL")
+	}
+	if liveKitMode == "self-hosted" && strings.HasSuffix(strings.ToLower(liveKitHost.Hostname()), ".livekit.cloud") {
+		return nil, fmt.Errorf("LiveKit Cloud endpoints require LIVEKIT_MODE=cloud")
+	}
+	liveKitSignalURL := liveKitURL
+	if liveKitMode == "self-hosted" {
+		liveKitSignalURL = os.Getenv("LIVEKIT_SIGNAL_URL")
+		if liveKitSignalURL == "" {
+			apiURL := os.Getenv("NEXT_PUBLIC_API_URL")
+			if apiURL == "" {
+				apiURL = "http://127.0.0.1:" + port
+			}
+			public, err := url.Parse(apiURL)
+			if err != nil || public.Hostname() == "" || (public.Scheme != "http" && public.Scheme != "https") {
+				return nil, fmt.Errorf("set LIVEKIT_SIGNAL_URL to the public Synapse signaling endpoint")
+			}
+			if public.Scheme == "https" {
+				public.Scheme = "wss"
+			} else {
+				public.Scheme = "ws"
+			}
+			public.Path, public.RawPath, public.RawQuery, public.Fragment, public.User = "/livekit", "", "", "", nil
+			liveKitSignalURL = public.String()
+		}
+		public, err := url.Parse(liveKitSignalURL)
+		if err != nil || public.Hostname() == "" || (public.Scheme != "ws" && public.Scheme != "wss") || public.Path != "/livekit" || public.RawQuery != "" || public.Fragment != "" || public.User != nil {
+			return nil, fmt.Errorf("LIVEKIT_SIGNAL_URL must be the public ws(s) /livekit endpoint")
+		}
+	}
+
 	s3Bucket := os.Getenv("S3_BUCKET")
 	if s3Bucket == "" {
 		s3Bucket = "synapse-bucket"
@@ -209,7 +262,9 @@ func LoadConfig() (*Config, error) {
 		S3Bucket:            s3Bucket,
 		S3Endpoint:          s3Endpoint,
 		S3UsePathStyle:      s3UsePathStyle,
-		LiveKitURL:          os.Getenv("LIVEKIT_URL"),
+		LiveKitURL:          liveKitURL,
+		LiveKitSignalURL:    liveKitSignalURL,
+		LiveKitCloud:        liveKitMode == "cloud",
 		LiveKitAPIKey:       liveKitAPIKey,
 		LiveKitAPISecret:    liveKitAPISecret,
 		VoiceStateTTL:       voiceStateTTL,

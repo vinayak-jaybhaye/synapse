@@ -13,6 +13,10 @@ func TestLoadConfigRequiresCredentials(t *testing.T) {
 		"POSTGRES_PASSWORD":       "database-password",
 		"LIVEKIT_API_KEY":         "voice-key",
 		"LIVEKIT_API_SECRET":      "voice-secret",
+		"LIVEKIT_URL":             "ws://127.0.0.1:7880",
+		"LIVEKIT_MODE":            "self-hosted",
+		"LIVEKIT_SIGNAL_URL":      "",
+		"NEXT_PUBLIC_API_URL":     "http://localhost:8080/api/v1",
 		"S3_ACCESS_KEY":           "storage-key",
 		"S3_SECRET_KEY":           "storage-secret",
 		"AWS_ACCESS_KEY_ID":       "",
@@ -70,4 +74,38 @@ func TestPostgresDSNEscapesCredentials(t *testing.T) {
 	if _, err := pq.NewConnector(dsn); err != nil {
 		t.Fatal("PostgreSQL driver rejected the encoded connection URL")
 	}
+}
+
+func TestLiveKitSignalConfiguration(t *testing.T) {
+	for key, value := range map[string]string{
+		"POSTGRES_PASSWORD": "fixture", "LIVEKIT_API_KEY": "fixture-key", "LIVEKIT_API_SECRET": "fixture-secret",
+		"S3_ACCESS_KEY": "fixture-key", "S3_SECRET_KEY": "fixture-secret", "ALLOWED_ORIGINS": "http://localhost:3000", "API_TRUSTED_PROXY_CIDRS": "",
+		"LIVEKIT_MODE": "", "LIVEKIT_SIGNAL_URL": "", "LIVEKIT_URL": "ws://127.0.0.1:7880", "NEXT_PUBLIC_API_URL": "https://synapse.example/api/v1",
+	} {
+		t.Setenv(key, value)
+	}
+	cfg, err := LoadConfig()
+	if err != nil || cfg.LiveKitCloud || cfg.LiveKitSignalURL != "wss://synapse.example/livekit" {
+		t.Fatalf("invalid derived signaling configuration: %v", err)
+	}
+	t.Setenv("LIVEKIT_SIGNAL_URL", "ws://127.0.0.1:7880")
+	if _, err := LoadConfig(); err == nil {
+		t.Fatal("direct signaling endpoint was accepted for self-hosted mode")
+	}
+	t.Setenv("LIVEKIT_SIGNAL_URL", "")
+	t.Setenv("LIVEKIT_URL", "wss://fixture.livekit.cloud")
+	cfg, err = LoadConfig()
+	if err != nil || !cfg.LiveKitCloud || cfg.LiveKitSignalURL != cfg.LiveKitURL {
+		t.Fatalf("invalid cloud signaling configuration: %v", err)
+	}
+	t.Setenv("LIVEKIT_MODE", "self-hosted")
+	if _, err := LoadConfig(); err == nil {
+		t.Fatal("Cloud endpoint was accepted in self-hosted mode")
+	}
+	t.Setenv("LIVEKIT_MODE", "cloud")
+	t.Setenv("LIVEKIT_URL", "ws://127.0.0.1:7880")
+	if _, err := LoadConfig(); err == nil {
+		t.Fatal("insecure local endpoint was accepted in Cloud mode")
+	}
+
 }

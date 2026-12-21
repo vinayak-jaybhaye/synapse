@@ -5,8 +5,10 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/livekit/protocol/auth"
 	lkproto "github.com/livekit/protocol/livekit"
 	"github.com/synapse/api/internal/channels"
@@ -48,10 +50,14 @@ func (r testRoles) GetMemberRoles(_ context.Context, _, user int64) ([]roles.Rol
 type testRepository struct {
 	Repository
 	state                                *VoiceState
+	lockErr, deleteErr                   error
 	reads, writes, lists, deletes, moves int
 }
 
 func (r *testRepository) LockParticipant(ctx context.Context, _, _ int64) (context.Context, func(), error) {
+	if r.lockErr != nil {
+		return nil, nil, r.lockErr
+	}
 	return ctx, func() {}, nil
 }
 func (r *testRepository) GetVoiceState(context.Context, int64, int64) (*VoiceState, error) {
@@ -74,27 +80,103 @@ func (r *testRepository) UpdateChannelVoiceState(_ context.Context, state *Voice
 }
 func (r *testRepository) DeleteVoiceState(context.Context, int64, int64, int64) error {
 	r.deletes++
-	return nil
+	return r.deleteErr
 }
 func (r *testRepository) MoveVoiceState(context.Context, int64, int64, int64, int64) error {
 	r.moves++
 	return nil
 }
 
+type testGrants struct {
+	mu   sync.Mutex
+	rows map[participantKey]Grant
+	err  error
+}
+
+func (r *testGrants) Remember(_ context.Context, grant Grant) (Grant, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.err != nil {
+		return Grant{}, r.err
+	}
+	key := participantKey{grant.GuildID, grant.ChannelID, grant.UserID}
+	if old, found := r.rows[key]; found {
+		if old.Revoked {
+			return Grant{}, errGrantRevoking
+		}
+		grant.Generation = old.Generation
+		grant.CanSpeak = grant.CanSpeak || old.CanSpeak
+	} else {
+		grant.Generation = uuid.NewString()
+	}
+	r.rows[key] = grant
+	return grant, nil
+}
+func (r *testGrants) Get(_ context.Context, guild, channel, user int64) (*Grant, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.err != nil {
+		return nil, r.err
+	}
+	if grant, found := r.rows[participantKey{guild, channel, user}]; found {
+		return &grant, nil
+	}
+	return nil, nil
+}
+func (r *testGrants) List(_ context.Context, guild int64) ([]Grant, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.err != nil {
+		return nil, r.err
+	}
+	var grants []Grant
+	for _, g := range r.rows {
+		if guild == 0 || guild == g.GuildID {
+			grants = append(grants, g)
+		}
+	}
+	return grants, nil
+}
+func (r *testGrants) MarkRevoked(_ context.Context, grant Grant) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.err != nil {
+		return r.err
+	}
+	key := participantKey{grant.GuildID, grant.ChannelID, grant.UserID}
+	if current, ok := r.rows[key]; ok && current.Generation == grant.Generation {
+		current.Revoked = true
+		r.rows[key] = current
+	}
+	return nil
+}
+func (r *testGrants) Forget(_ context.Context, grant Grant) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	key := participantKey{grant.GuildID, grant.ChannelID, grant.UserID}
+	if current, ok := r.rows[key]; ok && current.Generation == grant.Generation {
+		delete(r.rows, key)
+	}
+	return nil
+}
+func (r *testGrants) Expire(context.Context) error { return nil }
+
 type testLiveKit struct {
 	participant                     *lkproto.ParticipantInfo
 	webhook                         *lkproto.WebhookEvent
 	gets, tokens, updates, removals int
 	room                            string
+	rooms                           []*lkproto.Room
+	participants                    []*lkproto.ParticipantInfo
 	permission                      *lkproto.ParticipantPermission
 	err                             error
 }
 
-func (l *testLiveKit) GenerateToken(room, identity string, speak, muted, deafened bool) (string, error) {
+func (l *testLiveKit) GenerateToken(room, identity, generation string, speak, muted, deafened bool) (string, error) {
 	l.tokens++
 	l.room = room
 	l.permission = participantPermissions(speak, muted, deafened)
-	return (&LiveKitClient{apiKey: "test-key", apiSecret: "test-secret-for-voice-token"}).GenerateToken(room, identity, speak, muted, deafened)
+	return (&LiveKitClient{apiKey: "test-key", apiSecret: "test-secret-for-voice-token"}).GenerateToken(room, identity, generation, speak, muted, deafened)
 }
 func (l *testLiveKit) GetParticipant(_ context.Context, room, _ string) (*lkproto.ParticipantInfo, error) {
 	l.gets++
@@ -115,6 +197,10 @@ func (l *testLiveKit) RemoveParticipant(_ context.Context, room, _ string) error
 	l.room = room
 	return l.err
 }
+func (l *testLiveKit) ListRooms(context.Context) ([]*lkproto.Room, error) { return l.rooms, nil }
+func (l *testLiveKit) ListParticipants(context.Context, string) ([]*lkproto.ParticipantInfo, error) {
+	return l.participants, nil
+}
 func (l *testLiveKit) VerifyWebhook(*http.Request) (*lkproto.WebhookEvent, error) {
 	return l.webhook, nil
 }
@@ -124,7 +210,7 @@ func voiceFixture() (*service, *testRepository, *testLiveKit, testPermissions) {
 	chs := testChannels{10: {ID: 10, GuildID: &guild, Type: 1}, 11: {ID: 11, GuildID: &guild, Type: 1}, 12: {ID: 12, GuildID: &guild, Type: 0}, 13: {ID: 13, Type: 3}, 14: {ID: 14, GuildID: &otherGuild, Type: 1}}
 	p := testPermissions{masks: map[[2]int64]permissions.Permission{}}
 	repo, lk := &testRepository{}, &testLiveKit{}
-	svc := &service{repo: repo, lk: lk, channels: chs, permService: p, roles: testRoles{owner: 99, positions: map[int64]int{1: 5, 2: 2, 3: 5, 4: 7}}}
+	svc := &service{repo: repo, grants: &testGrants{rows: make(map[participantKey]Grant)}, lk: lk, channels: chs, permService: p, roles: testRoles{owner: 99, positions: map[int64]int{1: 5, 2: 2, 3: 5, 4: 7}}}
 	return svc, repo, lk, p
 }
 func expectStatus(t *testing.T, err error, status int) {
@@ -328,7 +414,11 @@ func TestModerationFailureDoesNotChangePresence(t *testing.T) {
 func TestVoiceWebhookRestrictsPreviouslyIssuedToken(t *testing.T) {
 	svc, repo, lk, p := voiceFixture()
 	p.masks[[2]int64{10, 1}] = permissions.VIEW_CHANNEL | permissions.CONNECT
-	lk.participant = &lkproto.ParticipantInfo{Identity: "1", Sid: "PA_current", Permission: participantPermissions(true, false, false)}
+	grant, err := svc.grants.Remember(context.Background(), Grant{GuildID: 1, ChannelID: 10, UserID: 1, CanSpeak: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lk.participant = &lkproto.ParticipantInfo{Identity: "1", Sid: "PA_current", Permission: participantPermissions(true, false, false), Attributes: map[string]string{grantAttribute: grant.Generation}}
 	lk.webhook = &lkproto.WebhookEvent{Event: "participant_joined", Room: &lkproto.Room{Name: RoomName(1, 10)}, Participant: lk.participant}
 	if err := svc.HandleWebhook(httptest.NewRequest(http.MethodPost, "/voice/webhook", nil)); err != nil {
 		t.Fatal(err)

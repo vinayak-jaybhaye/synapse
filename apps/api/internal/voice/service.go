@@ -37,6 +37,8 @@ type Service interface {
 
 type service struct {
 	repo         Repository
+	grants       GrantStore
+	cloud        bool
 	lk           liveKitRoomService
 	channels     channelRepository
 	roles        roleRepository
@@ -56,9 +58,11 @@ type roleRepository interface {
 }
 
 type liveKitRoomService interface {
-	GenerateToken(roomName, identity string, canSpeak, serverMute, serverDeaf bool) (string, error)
+	GenerateToken(roomName, identity, generation string, canSpeak, serverMute, serverDeaf bool) (string, error)
 	RemoveParticipant(context.Context, string, string) error
 	GetParticipant(context.Context, string, string) (*lkproto.ParticipantInfo, error)
+	ListRooms(context.Context) ([]*lkproto.Room, error)
+	ListParticipants(context.Context, string) ([]*lkproto.ParticipantInfo, error)
 	ApplyParticipantPermissions(context.Context, string, string, *lkproto.ParticipantPermission, string) error
 	VerifyWebhook(*http.Request) (*lkproto.WebhookEvent, error)
 }
@@ -66,16 +70,20 @@ type liveKitRoomService interface {
 // NewService constructs the voice service.
 func NewService(
 	repo Repository,
+	grants GrantStore,
 	lk liveKitRoomService,
+	cloud bool,
 	channelRepo channelRepository,
 	roleRepo roleRepository,
 	permService permissions.Service,
 	stateTTL time.Duration,
 	lkWSURL string,
 	auditService audit.Service,
-) Service {
+) *service {
 	return &service{
 		repo:         repo,
+		grants:       grants,
+		cloud:        cloud,
 		lk:           lk,
 		channels:     channelRepo,
 		roles:        roleRepo,
@@ -89,7 +97,7 @@ func NewService(
 // ── Join / Leave ──────────────────────────────────────────────────────────────
 
 func (s *service) JoinVoiceChannel(ctx context.Context, channelID, userID int64) (*JoinVoiceResponse, error) {
-	guildID, perm, err := s.authorizeChannel(ctx, channelID, userID, permissions.CONNECT)
+	guildID, _, err := s.authorizeChannel(ctx, channelID, userID, permissions.CONNECT)
 	if err != nil {
 		return nil, err
 	}
@@ -98,6 +106,25 @@ func (s *service) JoinVoiceChannel(ctx context.Context, channelID, userID int64)
 		return nil, err
 	}
 	defer release()
+	// Permissions may have changed while acquiring the participant lease.
+	currentGuild, perm, err := s.authorizeChannel(ctx, channelID, userID, permissions.CONNECT)
+	if err != nil {
+		return nil, err
+	}
+	if currentGuild != guildID {
+		return nil, errors.NewForbidden("voice channel access denied")
+	}
+	key := participantKey{guildID, channelID, userID}
+	previous, err := s.grants.Get(ctx, guildID, channelID, userID)
+	if err != nil {
+		return nil, errors.NewInternal("could not verify voice credentials")
+	}
+	if previous != nil && previous.Revoked {
+		if err := s.revokeGrant(ctx, key, previous); err != nil {
+			return nil, err
+		}
+		previous = nil
+	}
 	existing, err := s.repo.GetVoiceState(ctx, guildID, userID)
 	if err != nil {
 		return nil, errors.NewInternal("could not read voice state")
@@ -105,7 +132,7 @@ func (s *service) JoinVoiceChannel(ctx context.Context, channelID, userID int64)
 	var serverMute, serverDeaf bool
 	if existing != nil {
 		if existing.ChannelID != channelID {
-			if err := s.removeParticipant(ctx, guildID, existing.ChannelID, userID); err != nil {
+			if err := s.revokeParticipant(ctx, participantKey{guildID, existing.ChannelID, userID}); err != nil {
 				return nil, err
 			}
 		} else {
@@ -122,7 +149,32 @@ func (s *service) JoinVoiceChannel(ctx context.Context, channelID, userID int64)
 		serverMute = !participant.Permission.CanPublish
 		serverDeaf = !participant.Permission.CanSubscribe
 	}
-	token, err := s.lk.GenerateToken(room, identity, permissions.HasPermission(perm, permissions.SPEAK), serverMute, serverDeaf)
+	canSpeak := permissions.HasPermission(perm, permissions.SPEAK)
+	// A join racing a speaking-permission downgrade must not inherit a wider
+	// outstanding Cloud grant that the next reconciliation would revoke.
+	if s.cloud && !canSpeak && previous != nil && previous.CanSpeak {
+		if err := s.revokeGrant(ctx, key, previous); err != nil {
+			return nil, err
+		}
+	}
+	// Room management calls may have taken time. Re-check immediately before
+	// signing a token instead of reusing the earlier authorization snapshot.
+	currentGuild, perm, err = s.authorizeChannel(ctx, channelID, userID, permissions.CONNECT)
+	if err != nil {
+		return nil, err
+	}
+	if currentGuild != guildID {
+		return nil, errors.NewForbidden("voice channel access denied")
+	}
+	canSpeak = permissions.HasPermission(perm, permissions.SPEAK)
+	grant, err := s.grants.Remember(ctx, Grant{GuildID: guildID, ChannelID: channelID, UserID: userID, CanSpeak: canSpeak && !serverMute})
+	if stderrors.Is(err, errGrantRevoking) {
+		return nil, errors.NewConflict("voice credential revocation is pending")
+	}
+	if err != nil {
+		return nil, errors.NewInternal("could not register voice credentials")
+	}
+	token, err := s.lk.GenerateToken(room, identity, grant.Generation, canSpeak, serverMute, serverDeaf)
 	if err != nil {
 		return nil, errors.NewInternal("could not generate voice token")
 	}
@@ -145,7 +197,7 @@ func (s *service) LeaveVoiceChannel(ctx context.Context, channelID, userID int64
 		return err
 	}
 	defer release()
-	return s.removeParticipant(ctx, guildID, channelID, userID)
+	return s.revokeParticipant(ctx, participantKey{guildID, channelID, userID})
 }
 
 func (s *service) GetChannelVoiceStates(ctx context.Context, channelID, userID int64) ([]VoiceState, error) {
@@ -244,9 +296,16 @@ func (s *service) applyModeration(ctx context.Context, state *VoiceState) error 
 	return s.repo.UpdateChannelVoiceState(ctx, state)
 }
 
-func (s *service) removeParticipant(ctx context.Context, guildID, channelID, userID int64) error {
+func (s *service) disconnectFromLiveKit(ctx context.Context, guildID, channelID, userID int64) error {
 	if err := s.lk.RemoveParticipant(ctx, RoomName(guildID, channelID), strconv.FormatInt(userID, 10)); err != nil && !participantMissing(err) {
 		return errors.NewInternal("could not disconnect voice participant")
+	}
+	return nil
+}
+
+func (s *service) removeParticipant(ctx context.Context, guildID, channelID, userID int64) error {
+	if err := s.disconnectFromLiveKit(ctx, guildID, channelID, userID); err != nil {
+		return err
 	}
 	return s.repo.DeleteVoiceState(ctx, guildID, userID, channelID)
 }
@@ -269,7 +328,7 @@ func (s *service) DisconnectMember(ctx context.Context, channelID, actorID, targ
 	if _, err := s.targetVoiceState(ctx, guildID, channelID, targetID); err != nil {
 		return err
 	}
-	if err := s.removeParticipant(ctx, guildID, channelID, targetID); err != nil {
+	if err := s.revokeParticipant(ctx, participantKey{guildID, channelID, targetID}); err != nil {
 		return err
 	}
 	if s.auditService != nil {
@@ -304,8 +363,22 @@ func (s *service) MoveMember(ctx context.Context, srcChannelID, dstChannelID, ac
 	if _, err := s.targetVoiceState(ctx, guildID, srcChannelID, targetID); err != nil {
 		return err
 	}
-	if err := s.lk.RemoveParticipant(ctx, RoomName(guildID, srcChannelID), strconv.FormatInt(targetID, 10)); err != nil {
-		return errors.NewInternal("could not disconnect voice participant")
+	grant, err := s.grants.Get(ctx, guildID, srcChannelID, targetID)
+	if err != nil {
+		return errors.NewInternal("could not verify voice credentials")
+	}
+	if grant != nil {
+		if err := s.grants.MarkRevoked(ctx, *grant); err != nil {
+			return errors.NewInternal("could not revoke voice credentials")
+		}
+	}
+	if err := s.disconnectFromLiveKit(ctx, guildID, srcChannelID, targetID); err != nil {
+		return err
+	}
+	if grant != nil {
+		if err := s.grants.Forget(ctx, *grant); err != nil {
+			return errors.NewInternal("could not revoke voice credentials")
+		}
 	}
 	if err := s.repo.MoveVoiceState(ctx, guildID, targetID, srcChannelID, dstChannelID); err != nil {
 		return err
@@ -335,8 +408,8 @@ func (s *service) HandleWebhook(r *http.Request) error {
 	}
 
 	roomName := event.Room.Name
-	var guildID, channelID int64
-	if _, err := fmt.Sscanf(roomName, "guild-%d-channel-%d", &guildID, &channelID); err != nil || guildID <= 0 || channelID <= 0 || RoomName(guildID, channelID) != roomName {
+	guildID, channelID, valid := parseRoomName(roomName)
+	if !valid {
 		return nil
 	}
 	userID, err := parseIdentity(event.Participant.Identity)
@@ -385,10 +458,10 @@ func (s *service) syncVoiceState(ctx context.Context, guildID, channelID, userID
 			// A lookup failure is retryable and does not establish revoked access.
 			return err
 		}
-		return s.removeParticipant(ctx, guildID, channelID, userID)
+		return s.revokeParticipant(ctx, participantKey{guildID, channelID, userID})
 	}
 	if actualGuild != guildID {
-		return s.removeParticipant(ctx, guildID, channelID, userID)
+		return s.revokeParticipant(ctx, participantKey{guildID, channelID, userID})
 	}
 	if joining {
 		// A delayed join event must not change the permissions of a replacement participant.
@@ -403,6 +476,20 @@ func (s *service) syncVoiceState(ctx context.Context, guildID, channelID, userID
 			return nil
 		}
 		p = current
+		grant, err := s.grants.Get(ctx, guildID, channelID, userID)
+		if err != nil {
+			return errors.NewInternal("could not verify voice credentials")
+		}
+		if grant != nil && grant.Revoked {
+			return s.revokeGrant(ctx, participantKey{guildID, channelID, userID}, grant)
+		}
+		if grant == nil || p.Attributes[grantAttribute] != grant.Generation {
+			// Do not let a token from an earlier generation rejoin a room.
+			return s.removeParticipant(ctx, guildID, channelID, userID)
+		}
+		if _, err := s.grants.Remember(ctx, Grant{GuildID: guildID, ChannelID: channelID, UserID: userID, CanSpeak: permissions.HasPermission(perm, permissions.SPEAK)}); err != nil {
+			return errors.NewInternal("could not retain voice credentials")
+		}
 	}
 	existing, err := s.repo.GetVoiceState(ctx, guildID, userID)
 	if err != nil {
@@ -577,4 +664,9 @@ func parseIdentity(identity string) (int64, error) {
 		return 0, fmt.Errorf("invalid voice participant identity")
 	}
 	return id, nil
+}
+
+func parseRoomName(room string) (guildID, channelID int64, valid bool) {
+	_, err := fmt.Sscanf(room, "guild-%d-channel-%d", &guildID, &channelID)
+	return guildID, channelID, err == nil && guildID > 0 && channelID > 0 && RoomName(guildID, channelID) == room
 }

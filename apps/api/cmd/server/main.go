@@ -19,6 +19,7 @@ import (
 	"github.com/synapse/api/internal/events"
 	"github.com/synapse/api/internal/guilds"
 	"github.com/synapse/api/internal/invites"
+	"github.com/synapse/api/internal/limits"
 	"github.com/synapse/api/internal/media"
 	"github.com/synapse/api/internal/messages"
 	"github.com/synapse/api/internal/middleware"
@@ -138,19 +139,22 @@ func main() {
 	notificationsHandler := notifications.NewHandler(notificationsService)
 
 	// Voice
-	lkClient := voice.NewLiveKitClient(cfg.LiveKitAPIKey, cfg.LiveKitAPISecret, cfg.LiveKitURL)
+	lkClient := voice.NewLiveKitClient(cfg.LiveKitAPIKey, cfg.LiveKitAPISecret, cfg.LiveKitURL, cfg.LiveKitCloud)
 	voiceRepo := voice.NewRepository(db.Redis)
 	voiceService := voice.NewService(
 		voiceRepo,
+		voice.NewPGGrantStore(db.PG),
 		lkClient,
+		cfg.LiveKitCloud,
 		channelRepo,
 		roleRepo,
 		permissionService,
 		time.Duration(cfg.VoiceStateTTL)*time.Second,
-		cfg.LiveKitURL,
+		cfg.LiveKitSignalURL,
 		auditService,
 	)
 	voiceHandler := voice.NewHandler(voiceService)
+	go voiceService.RunAuthorizationReconciliation(context.Background(), db.Redis)
 
 	// 7. Instantiate Handlers
 	limiter := ratelimit.NewRedis(db.Redis)
@@ -175,6 +179,15 @@ func main() {
 	r.Use(middleware.LoggingMiddleware())
 	r.Use(middleware.RecoveryMiddleware())
 	r.Use(middleware.CORSMiddleware(cfg.AllowedOrigins))
+
+	if !cfg.LiveKitCloud {
+		proxy, err := voice.NewSignalProxy(lkClient, voiceService)
+		if err != nil {
+			slog.Error("Invalid LiveKit signaling configuration")
+			os.Exit(1)
+		}
+		r.GET("/livekit/*path", limits.IP(limiter, "api-ip", limits.GeneralIP, true), limits.Body(0), gin.WrapH(proxy))
+	}
 
 	// 9. Register Routes
 	router.SetupRoutes(

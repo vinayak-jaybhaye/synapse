@@ -64,7 +64,7 @@ func TestLiveKitMissingRoom(t *testing.T) {
 	if url == "" {
 		t.Skip("TEST_VOICE_LIVEKIT_URL is not set")
 	}
-	lk := NewLiveKitClient("voice-test-key", "voice-test-secret-long-enough-for-livekit", url)
+	lk := NewLiveKitClient("voice-test-key", "voice-test-secret-long-enough-for-livekit", url, false)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	room := RoomName(time.Now().UnixNano(), 1)

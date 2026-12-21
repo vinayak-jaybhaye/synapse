@@ -19,7 +19,8 @@ Work through the phases in order of priority. Each phase has independently actio
 - [x] Review development credentials, remove exposed samples and credential fallbacks, rotate local PostgreSQL and LiveKit credentials, and require TCP password authentication for PostgreSQL.
 - [ ] Manual follow-up: revoke the previously committed LiveKit Cloud API key in the LiveKit dashboard, or confirm that the key or cloud project has already been deleted.
 - [x] Add authorization regression tests for private channels, blocked users, role changes, session revocation and non-member access. Run PostgreSQL-backed API and gateway coverage with `make test-authorization`.
-- [ ] Reconcile active LiveKit access when channel permissions or membership change, including revocation of previously issued join credentials. Ensure LiveKit webhooks are configured across environments.
+- [x] Reconcile active LiveKit access when channel permissions or membership change. Track issued credentials, enforce current authorization at self-hosted signaling, revoke Cloud credentials, and configure local signed webhooks.
+- [ ] Manual deployment follow-up: configure and verify the signed LiveKit Cloud webhook if the Cloud project is still in use. See the voice deployment instructions in `README.md`.
 
 ## P1 — Real-time and data reliability
 

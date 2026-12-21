@@ -51,7 +51,9 @@ func (r *redisRepository) LockParticipant(ctx context.Context, guildID, userID i
 	operation, cancel := context.WithTimeout(ctx, 10*time.Second)
 	key := voiceStateKey(guildID, userID) + ":lock"
 	owner := uuid.NewString()
-	locked, err := r.rdb.SetNX(operation, key, owner, 30*time.Second).Result()
+	lockCtx, cancelLock := context.WithTimeout(operation, time.Second)
+	locked, err := r.rdb.SetNX(lockCtx, key, owner, 30*time.Second).Result()
+	cancelLock()
 	if err != nil {
 		cancel()
 		return nil, nil, errors.NewInternal("could not lock voice participant")

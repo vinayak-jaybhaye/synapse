@@ -22,7 +22,7 @@ load-env = set -e; \
 help:
 	@echo "Available commands:"
 	@echo "  help            - Show this help message"
-	@echo "  db-up           - Start infrastructure (postgres, redis, localstack)"
+	@echo "  db-up           - Start infrastructure (postgres, redis, localstack, livekit)"
 	@echo "  db-down         - Stop infrastructure"
 	@echo "  db-down-data    - Stop infrastructure and remove data volumes"
 	@echo "  db-migrate      - Run database migrations"
@@ -42,7 +42,11 @@ help:
 	@echo "  install-hooks   - Install git pre-commit hooks"
 
 db-up:
-	@$(load-env); docker-compose up -d postgres redis localstack
+	@$(load-env); \
+	case "$${LIVEKIT_MODE:-}:$$LIVEKIT_URL" in \
+		cloud:*|:*.livekit.cloud*) docker-compose up -d postgres redis localstack ;; \
+		*) docker-compose up -d postgres redis localstack livekit ;; \
+	esac
 	@echo "Waiting for localstack to be ready..."
 	@sleep 5
 	$(MAKE) localstack-init
@@ -132,6 +136,7 @@ test-authorization:
 	@if [ -z "$$TEST_AUTHORIZATION_POSTGRES_DSN" ]; then echo "Set TEST_AUTHORIZATION_POSTGRES_DSN to a test PostgreSQL database." >&2; exit 1; fi
 	cd apps/api && go test ./internal/router -run '^TestPostgresAuthorizationRegression$$' -count=1
 	cd apps/gateway && go test ./internal/websocket -run '^TestPostgresGatewayAuthorizationRegression$$' -count=1
+	cd apps/api && go test ./internal/voice -run '^TestPostgresJoinGrantLifecycle$$' -count=1
 
 # Git Hooks & Pre-commit
 install-hooks:

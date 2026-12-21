@@ -14,7 +14,8 @@ import (
 )
 
 const (
-	tokenTTL = 5 * time.Minute // LiveKit refreshes credentials for connected participants.
+	tokenTTL       = 5 * time.Minute // LiveKit refreshes credentials for connected participants.
+	grantAttribute = "synapse.voice.grant"
 )
 
 // LiveKitClient wraps the LiveKit server SDK for room management and token generation.
@@ -22,11 +23,12 @@ type LiveKitClient struct {
 	apiKey    string
 	apiSecret string
 	wsURL     string
+	cloud     bool
 	roomSvc   *lksdk.RoomServiceClient
 }
 
 // NewLiveKitClient creates a new LiveKit management client.
-func NewLiveKitClient(apiKey, apiSecret, wsURL string) *LiveKitClient {
+func NewLiveKitClient(apiKey, apiSecret, wsURL string, cloud bool) *LiveKitClient {
 	// RoomServiceClient uses the HTTP/gRPC host — convert wss:// to https://
 	httpHost := wsURL
 	if len(httpHost) > 6 && httpHost[:6] == "wss://" {
@@ -39,6 +41,7 @@ func NewLiveKitClient(apiKey, apiSecret, wsURL string) *LiveKitClient {
 		apiKey:    apiKey,
 		apiSecret: apiSecret,
 		wsURL:     wsURL,
+		cloud:     cloud,
 		roomSvc:   lksdk.NewRoomServiceClient(httpHost, apiKey, apiSecret),
 	}
 }
@@ -49,7 +52,7 @@ func RoomName(guildID, channelID int64) string {
 }
 
 // GenerateToken mints a short-lived LiveKit access token for the given participant.
-func (c *LiveKitClient) GenerateToken(roomName, identity string, canSpeak, serverMute, serverDeaf bool) (string, error) {
+func (c *LiveKitClient) GenerateToken(roomName, identity, generation string, canSpeak, serverMute, serverDeaf bool) (string, error) {
 	at := auth.NewAccessToken(c.apiKey, c.apiSecret)
 	permission := participantPermissions(canSpeak, serverMute, serverDeaf)
 	grant := &auth.VideoGrant{
@@ -65,7 +68,8 @@ func (c *LiveKitClient) GenerateToken(roomName, identity string, canSpeak, serve
 	at.SetVideoGrant(grant).
 		SetIdentity(identity).
 		SetValidFor(tokenTTL).
-		SetName(identity)
+		SetName(identity).
+		SetAttributes(map[string]string{grantAttribute: generation})
 
 	return at.ToJWT()
 }
@@ -73,10 +77,25 @@ func (c *LiveKitClient) GenerateToken(roomName, identity string, canSpeak, serve
 // RemoveParticipant forcefully ejects a participant from a LiveKit room.
 // Used for moderator-disconnect action.
 func (c *LiveKitClient) RemoveParticipant(ctx context.Context, roomName, identity string) error {
-	_, err := c.roomSvc.RemoveParticipant(ctx, &lkproto.RoomParticipantIdentity{
-		Room:     roomName,
-		Identity: identity,
-	})
+	request := &lkproto.RoomParticipantIdentity{Room: roomName, Identity: identity}
+	if c.cloud {
+		// A strict cutoff also revokes tokens that were issued before this second.
+		request.RevokeTokenTs = time.Now().Unix() + 1
+	}
+	_, err := c.roomSvc.RemoveParticipant(ctx, request)
+	if c.cloud && (err == nil || participantMissing(err)) {
+		// Keep the participant lease until the cutoff has passed, so a fresh
+		// authorized join cannot receive a token invalidated by this removal.
+		if wait := time.Until(time.Unix(request.RevokeTokenTs, 0)); wait > 0 {
+			timer := time.NewTimer(wait)
+			defer timer.Stop()
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-timer.C:
+			}
+		}
+	}
 	return err
 }
 
@@ -97,6 +116,15 @@ func (c *LiveKitClient) GetParticipant(ctx context.Context, roomName, identity s
 		Room:     roomName,
 		Identity: identity,
 	})
+}
+
+// ListRooms retrieves active rooms, including those absent from Redis presence.
+func (c *LiveKitClient) ListRooms(ctx context.Context) ([]*lkproto.Room, error) {
+	resp, err := c.roomSvc.ListRooms(ctx, &lkproto.ListRoomsRequest{})
+	if err != nil {
+		return nil, err
+	}
+	return resp.Rooms, nil
 }
 
 // ListParticipants retrieves the list of all active participants in a room.
