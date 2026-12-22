@@ -17,7 +17,7 @@ export default function AuthLayout({
 }) {
   return (
     <main className="grid min-h-dvh bg-bg-primary text-text-primary lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-      <section className="flex flex-col px-5 py-6 sm:px-10 lg:px-14">
+      <section className="flex flex-col px-4 py-4 sm:px-10 sm:py-6 lg:px-14">
         <header className="flex items-center justify-between gap-3">
           <Link href="/" className="flex items-center gap-2.5 text-lg font-semibold tracking-tight">
             <Image src="/synapse-logo.svg" alt="" width={34} height={34} />
@@ -30,10 +30,10 @@ export default function AuthLayout({
             <ArrowLeft className="size-4" /> Home
           </Link>
         </header>
-        <div className="mx-auto my-auto w-full max-w-[400px] py-12">
+        <div className="mx-auto my-auto w-full max-w-[400px] py-6 sm:py-10">
           <h1 className="text-3xl font-semibold tracking-[-0.035em]">{title}</h1>
           <p className="mt-2 text-sm leading-relaxed text-text-muted">{description}</p>
-          <div className="mt-8">{children}</div>
+          <div className="mt-6">{children}</div>
           <div className="mt-6 border-t border-border-custom pt-5 text-center text-sm text-text-muted">
             {footer}
           </div>

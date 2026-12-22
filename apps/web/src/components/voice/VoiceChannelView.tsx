@@ -396,7 +396,7 @@ export default function VoiceChannelView({
       {/* Main Call Area */}
       <div className="contents">
         {/* Header */}
-        <div className="ui-panel-header col-start-1 row-start-1 min-w-0 justify-between px-3 sm:px-5 bg-bg-primary z-10">
+        <div className="ui-panel-header col-start-1 row-start-1 min-w-0 justify-between conversation-inset bg-bg-primary z-10">
           <div className="flex items-center gap-3 min-w-0">
             {navigationButton}
             <div className="hidden min-[400px]:flex items-center justify-center size-9 rounded-lg bg-surface-selected text-accent-text shrink-0">
@@ -432,7 +432,7 @@ export default function VoiceChannelView({
 
         {/* Grid & Presentation Layout Container */}
         <div
-          className={`col-start-1 row-start-2 min-h-0 min-w-0 overflow-y-auto p-3 sm:p-5 relative flex-col items-center ${activePanel ? "hidden xl:flex" : "flex"}`}
+          className={`col-start-1 row-start-2 min-h-0 min-w-0 overflow-y-auto conversation-inset py-3 sm:py-4 relative flex-col items-center ${activePanel ? "hidden xl:flex" : "flex"}`}
         >
           {!isCurrentCall ? (
             <VoicePreview
@@ -543,7 +543,7 @@ export default function VoiceChannelView({
         </div>
 
         {/* Controls remain reachable on narrow and short viewports. */}
-        <div className="col-start-1 row-start-3 min-w-0 border-t border-border-custom bg-bg-secondary px-3 py-3 flex flex-wrap justify-center items-center gap-4">
+        <div className="col-start-1 row-start-3 min-w-0 border-t border-border-custom bg-bg-secondary conversation-inset py-2 sm:py-3 flex flex-wrap justify-center items-center gap-x-3 gap-y-2">
           {isCurrentCall && <VoiceControls />}
           <div className="flex items-center justify-center gap-2">
             {(

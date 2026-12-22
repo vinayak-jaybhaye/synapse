@@ -89,7 +89,7 @@ export default function AppearanceTab() {
   } = useUIStore();
 
   return (
-    <div className="space-y-7 pb-10">
+    <div className="space-y-4 sm:space-y-5">
       <div className="border-b border-border-custom pb-4">
         <div className="flex items-center gap-2">
           <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-accent-muted text-accent-text">
@@ -106,7 +106,7 @@ export default function AppearanceTab() {
         <h4 id="appearance-themes" className="text-sm font-semibold text-text-primary">
           Color theme
         </h4>
-        <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 @[40rem]/settings:grid-cols-4">
           {themes.map((option) => (
             <button
               key={option.id}
@@ -147,7 +147,7 @@ export default function AppearanceTab() {
         </h4>
         <div className="space-y-2">
           <p className="text-xs text-text-secondary">Font family</p>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,5rem),1fr))] gap-2">
             {families.map((family) => (
               <button
                 type="button"
@@ -164,7 +164,7 @@ export default function AppearanceTab() {
         </div>
         <div className="space-y-2">
           <p className="text-xs text-text-secondary">Font size</p>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,5rem),1fr))] gap-2">
             {sizes.map((size) => (
               <button
                 type="button"

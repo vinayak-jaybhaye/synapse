@@ -70,7 +70,7 @@ export default function SettingsShell({
             <div className="flex min-h-0 flex-1 flex-col md:flex-row">
               <nav
                 aria-label={title}
-                className="flex shrink-0 gap-1 overflow-x-auto border-b border-border-custom bg-bg-secondary p-2 md:w-56 md:flex-col md:overflow-y-auto md:border-b-0 md:border-r md:p-4"
+                className="flex shrink-0 gap-1 overflow-x-auto border-b border-border-custom bg-bg-secondary p-2 md:w-48 lg:w-56 md:flex-col md:overflow-y-auto md:border-b-0 md:border-r md:p-3"
               >
                 {tabs.map(({ id, label, icon: Icon }) => (
                   <button
@@ -89,7 +89,7 @@ export default function SettingsShell({
               <div
                 inert={guard.busy}
                 aria-busy={guard.busy}
-                className="settings-content relative flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overscroll-contain p-4 sm:p-6 md:p-8"
+                className="settings-content @container/settings relative flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overscroll-contain p-4 sm:p-6"
               >
                 {children}
               </div>

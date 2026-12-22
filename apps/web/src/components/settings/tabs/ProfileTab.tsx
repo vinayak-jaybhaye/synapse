@@ -98,9 +98,9 @@ export default function ProfileTab() {
     : undefined;
 
   return (
-    <div className="space-y-6 pb-24">
+    <div className="space-y-4 sm:space-y-5">
       {/* Header */}
-      <div className="border-b border-border-custom pb-5">
+      <div className="border-b border-border-custom pb-4">
         <div className="flex items-center gap-1.5">
           <User className="h-4 w-4 text-text-secondary" />
           <h3 className="ui-heading">Profile</h3>
@@ -111,9 +111,9 @@ export default function ProfileTab() {
       </div>
 
       {/* Main Grid Layout */}
-      <div className="grid grid-cols-1 lg:grid-cols-5 gap-6 items-start">
+      <div className="grid grid-cols-1 @[44rem]/settings:grid-cols-5 gap-4 @[44rem]/settings:gap-6 items-start">
         {/* Left Form (Col span 3) */}
-        <div className="lg:col-span-3 space-y-4">
+        <div className="@[44rem]/settings:col-span-3 space-y-4">
           {/* Banner Upload Card */}
           <div className="ui-card p-4 space-y-2">
             <label className="block text-xs font-medium text-text-primary">Profile Banner</label>
@@ -201,7 +201,7 @@ export default function ProfileTab() {
         </div>
 
         {/* Right Preview Card (Col span 2) */}
-        <div className="lg:col-span-2 flex flex-col items-center gap-2 lg:sticky lg:top-4">
+        <div className="@[44rem]/settings:col-span-2 flex flex-col items-center gap-2 @[44rem]/settings:sticky @[44rem]/settings:top-4">
           <span className="text-xs text-text-muted font-semibold select-none">Live Preview</span>
 
           <ProfileCard

@@ -27,7 +27,7 @@ export default function LandingPage() {
     <div className="min-h-dvh bg-bg-primary text-text-primary">
       <header className="border-b border-border-custom bg-bg-secondary">
         <nav
-          className="mx-auto flex min-h-18 max-w-7xl items-center justify-between gap-4 px-5 sm:px-8"
+          className="mx-auto flex min-h-16 sm:min-h-18 max-w-7xl items-center justify-between gap-4 px-4 sm:px-8"
           aria-label="Main navigation"
         >
           <Link href="/" className="flex items-center gap-2.5 text-lg font-semibold tracking-tight">
@@ -45,7 +45,7 @@ export default function LandingPage() {
         </nav>
       </header>
       <main>
-        <section className="mx-auto grid max-w-7xl items-center gap-10 px-5 py-14 sm:px-8 sm:py-20 lg:grid-cols-[0.88fr_1.12fr] lg:gap-14 lg:py-24">
+        <section className="mx-auto grid max-w-7xl items-center gap-8 sm:gap-10 px-4 py-10 sm:px-8 sm:py-20 lg:grid-cols-[0.88fr_1.12fr] lg:gap-14 lg:py-24">
           <div>
             <h1 className="max-w-[630px] text-[clamp(2.75rem,5.2vw,5rem)] font-semibold leading-[1.06] tracking-[-0.055em]">
               A place for your <span className="text-accent-text">people.</span>
@@ -74,13 +74,13 @@ export default function LandingPage() {
           <ProductPreview />
         </section>
         <section className="border-y border-border-custom bg-bg-secondary">
-          <div className="mx-auto max-w-7xl px-5 py-12 sm:px-8 sm:py-16">
+          <div className="mx-auto max-w-7xl px-4 py-10 sm:px-8 sm:py-16">
             <h2 className="text-2xl font-semibold tracking-tight sm:text-3xl">
               Everything for your community
             </h2>
             <div className="mt-8 grid gap-3 md:grid-cols-3">
               {features.map(({ Icon, title, description }) => (
-                <article key={title} className="ui-card p-6">
+                <article key={title} className="ui-card p-4 sm:p-6">
                   <span className="inline-flex size-11 items-center justify-center rounded-xl bg-surface-selected text-accent-text">
                     <Icon className="size-5" />
                   </span>
@@ -91,7 +91,7 @@ export default function LandingPage() {
             </div>
           </div>
         </section>
-        <section className="mx-auto flex max-w-7xl flex-col items-start justify-between gap-6 px-5 py-14 sm:flex-row sm:items-center sm:px-8">
+        <section className="mx-auto flex max-w-7xl flex-col items-start justify-between gap-6 px-4 py-10 sm:flex-row sm:items-center sm:px-8 sm:py-14">
           <div>
             <h2 className="text-2xl font-semibold tracking-tight">Start your community</h2>
             <p className="mt-2 text-sm text-text-muted">Create a server and invite your people.</p>
@@ -102,7 +102,7 @@ export default function LandingPage() {
         </section>
       </main>
       <footer className="border-t border-border-custom bg-bg-secondary">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-5 py-6 text-sm text-text-muted sm:px-8">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-6 text-sm text-text-muted sm:px-8">
           <span className="flex items-center gap-2">
             <Image src="/synapse-logo.svg" alt="" width={22} height={22} />
             Synapse

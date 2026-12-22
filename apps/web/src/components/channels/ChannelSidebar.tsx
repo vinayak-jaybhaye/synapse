@@ -318,7 +318,7 @@ export default function ChannelSidebar({ onChannelClick, collapseButton }: Chann
           style={{ backgroundImage: `url(${getMediaUrl(guild.banner_key)})` }}
         />
       )}
-      <div className="relative mx-3 mt-4 mb-2 shrink-0">
+      <div className="relative mx-3 mt-3 mb-2 shrink-0">
         <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-text-muted" />
         <input
           value={query}
@@ -338,10 +338,7 @@ export default function ChannelSidebar({ onChannelClick, collapseButton }: Chann
         )}
       </div>
 
-      <nav
-        className="min-h-0 flex-1 overflow-y-auto px-2.5 pt-1 pb-4 space-y-4"
-        aria-label="Conversations"
-      >
+      <nav className="sidebar-list pt-1" aria-label="Conversations">
         {guild ? (
           channelsLoading ? (
             <div role="status" className="space-y-3 px-2 py-4">

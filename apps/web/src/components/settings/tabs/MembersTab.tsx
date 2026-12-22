@@ -133,7 +133,7 @@ export default function MembersTab() {
 
   return (
     <div className="flex-1 flex flex-col gap-3.5 min-h-0">
-      <div className="border-b border-border-custom pb-5">
+      <div className="border-b border-border-custom pb-4">
         <h3 className="ui-heading">Members Directory</h3>
         <p className="text-xs text-text-muted mt-1.5 font-normal">
           Manage server memberships, roles, mutes, and bans.

@@ -191,7 +191,7 @@ export default function MembersSidebar({ onClose }: MembersSidebarProps = {}) {
           </IconButton>
         )}
       </header>
-      <div className="flex-1 p-2.5 space-y-5 overflow-y-auto">
+      <div className="sidebar-list pt-3">
         {/* Group by Roles */}
         {sortedRoles.map((role) => {
           const roleMembers = groupedMembers[role.id] || [];

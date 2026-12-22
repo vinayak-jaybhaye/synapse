@@ -715,8 +715,11 @@ em-emoji-picker {
     @apply text-base font-semibold tracking-tight text-text-primary;
     line-height: 1.375;
   }
+  .sidebar-list {
+    @apply min-h-0 flex-1 space-y-4 overflow-y-auto px-2 pb-4;
+  }
   .ui-nav-row {
-    @apply flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-sm font-medium text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary;
+    @apply flex min-h-9 w-full items-center gap-2 rounded-lg px-2 text-sm font-medium text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary;
   }
   .ui-nav-row[aria-current="page"],
   .ui-nav-row[aria-selected="true"] {
@@ -727,15 +730,18 @@ em-emoji-picker {
   }
   .ui-dialog {
     @apply fixed left-1/2 top-1/2 z-[51] -translate-x-1/2 -translate-y-1/2 w-[calc(100%-2rem)] max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-xl border border-border-custom bg-bg-elevated text-text-primary shadow-xl;
+    --dialog-inset: clamp(1rem, 3vw, 1.25rem);
   }
   .ui-dialog-header {
-    @apply flex items-start justify-between gap-3 border-b border-border-custom p-5;
+    @apply flex items-start justify-between gap-3 border-b border-border-custom py-4;
+    padding-inline: var(--dialog-inset);
   }
   .ui-dialog-body {
-    @apply p-5;
+    padding: var(--dialog-inset);
   }
   .ui-dialog-footer {
-    @apply flex flex-wrap items-center justify-end gap-2 border-t border-border-custom p-4;
+    @apply flex flex-wrap items-center justify-end gap-2 border-t border-border-custom py-3;
+    padding-inline: var(--dialog-inset);
   }
   .ui-menu {
     @apply z-[70] min-w-44 rounded-lg border border-border-custom bg-bg-elevated p-1 shadow-lg;

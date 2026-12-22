@@ -109,7 +109,7 @@ export default function CreateDMModal({ open, onClose }: CreateDMModalProps) {
       title="New direct message"
       description="Find a person by username or user ID."
     >
-      <form onSubmit={handleSubmit} className="ui-dialog-body flex min-h-[300px] flex-col">
+      <form onSubmit={handleSubmit} className="ui-dialog-body flex flex-col">
         <div className="relative">
           <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-text-muted" />
           <input
@@ -135,7 +135,7 @@ export default function CreateDMModal({ open, onClose }: CreateDMModalProps) {
             {error}
           </Notice>
         )}
-        <div className="mt-3 max-h-72 flex-1 space-y-1 overflow-y-auto">
+        <div className="mt-3 max-h-[min(18rem,45dvh)] space-y-1 overflow-y-auto">
           {searchResults.map((user) => (
             <button
               key={user.id}

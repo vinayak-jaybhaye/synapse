@@ -48,8 +48,8 @@ export default function ChannelOverviewTab({ activeChannel }: ChannelOverviewTab
   };
 
   return (
-    <div className="space-y-5 pb-20 overflow-y-auto h-full pr-1">
-      <div className="border-b border-border-custom pb-5">
+    <div className="space-y-4 sm:space-y-5">
+      <div className="border-b border-border-custom pb-4">
         <h3 className="ui-heading">Overview</h3>
         <p className="text-xs text-text-muted mt-1.5 font-normal">
           Manage general configurations and topic settings.

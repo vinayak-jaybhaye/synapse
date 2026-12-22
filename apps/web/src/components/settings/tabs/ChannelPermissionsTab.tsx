@@ -78,7 +78,7 @@ export default function ChannelPermissionsTab({ channelId }: { channelId: string
 
   return (
     <div className="flex-1 flex flex-col gap-4 min-h-0">
-      <div className="flex items-center justify-between shrink-0 border-b border-border-custom pb-5">
+      <div className="flex items-center justify-between shrink-0 border-b border-border-custom pb-4">
         <div>
           <h3 className="ui-heading">Channel Permissions</h3>
           <p className="text-xs text-text-muted mt-1.5">

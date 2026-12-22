@@ -6,7 +6,7 @@ import { Accessibility } from "lucide-react";
 export default function AccessibilityTab() {
   return (
     <div className="space-y-4">
-      <div className="border-b border-border-custom pb-5">
+      <div className="border-b border-border-custom pb-4">
         <div className="flex items-center gap-1.5">
           <Accessibility className="h-4 w-4 text-text-secondary" />
           <h3 className="ui-heading">Accessibility</h3>

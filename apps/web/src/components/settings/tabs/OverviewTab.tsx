@@ -63,8 +63,8 @@ export default function OverviewTab({ activeGuild }: OverviewTabProps) {
   };
 
   return (
-    <div className="space-y-5 pb-20">
-      <div className="border-b border-border-custom pb-5">
+    <div className="space-y-4 sm:space-y-5">
+      <div className="border-b border-border-custom pb-4">
         <h3 className="ui-heading">Server Overview</h3>
         <p className="text-xs text-text-muted mt-1.5 font-normal">
           Manage server identity and appearance.
