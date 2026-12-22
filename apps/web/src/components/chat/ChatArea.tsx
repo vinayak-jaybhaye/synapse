@@ -18,7 +18,7 @@ import { Button } from "../ui/Button";
 import EmptyState from "../ui/EmptyState";
 import Notice from "../ui/Notice";
 import { useGuilds } from "../../services/query/useGuilds";
-import MessageComposer from "../chat/MessageComposer";
+import MessageComposer, { SkipToComposer } from "../chat/MessageComposer";
 import TypingIndicator from "./TypingIndicator";
 import { useChannelPermissions } from "../../hooks/usePermissions";
 import { UserSummary } from "../../types";
@@ -30,7 +30,7 @@ import { useUnreadCount } from "../../services/query/useNotifications";
 interface ChatAreaProps {
   navigationButton: React.ReactNode;
   membersButton: React.ReactNode;
-  browseChannels?: () => void;
+  browseChannels?: React.MouseEventHandler<HTMLButtonElement>;
 }
 
 export default function ChatArea({
@@ -91,10 +91,12 @@ export default function ChatArea({
   const observerRef = useRef<HTMLDivElement>(null);
   const [showScrollBottomBtn, setShowScrollBottomBtn] = useState(false);
   const draftKey = activeDM ? `dm-${activeDM.recipient.id}` : (activeChannelId ?? "");
+  const composerRef = useRef<HTMLTextAreaElement>(null);
   const replyTarget = useDraftStore((state) => state.drafts[draftKey]?.reply);
   const setReplyTarget = React.useCallback(
     (reply: Message | null) => {
       useDraftStore.getState().update(draftKey, { reply });
+      composerRef.current?.focus();
     },
     [draftKey],
   );
@@ -353,7 +355,7 @@ export default function ChatArea({
         </div>
       </header>
 
-      {/* Messages Scroll Area */}
+      {canSendMessages && !isDMBlocked && <SkipToComposer input={composerRef} />}
       <div
         ref={scrollRef}
         onScroll={handleScroll}
@@ -460,6 +462,7 @@ export default function ChatArea({
               </div>
             ) : (
               <MessageComposer
+                textareaRef={composerRef}
                 channelId={activeChannelId}
                 placeholder={`Message ${activeDM ? `@${activeDM.recipient.username}` : `#${activeChannel?.name}`}`}
                 onSent={() => scrollToBottom("smooth")}

@@ -75,7 +75,7 @@ export default function CreateChannelModal({ open, onClose, onCreate }: CreateCh
               ].map(({ value, label, hint, Icon }) => (
                 <label
                   key={value}
-                  className={`flex cursor-pointer flex-col gap-2 rounded-xl border p-3 ${channelType === value ? "border-accent-border bg-surface-selected" : "border-border-custom hover:bg-surface-hover"}`}
+                  className={`focus-card flex cursor-pointer flex-col gap-2 rounded-xl border p-3 ${channelType === value ? "border-accent-border bg-surface-selected" : "border-border-custom hover:bg-surface-hover"}`}
                 >
                   <input
                     type="radio"

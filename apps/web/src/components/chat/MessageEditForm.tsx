@@ -1,5 +1,6 @@
 "use client";
 
+import { isComposing } from "./composerKeys";
 import { Button } from "../ui/Button";
 
 import React, { useState, useRef, useEffect, useCallback } from "react";
@@ -45,6 +46,7 @@ export default function MessageEditForm({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (isComposing(e.nativeEvent)) return;
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       handleEditSubmit();

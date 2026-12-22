@@ -2,7 +2,7 @@ import { useRef } from "react";
 import { limits } from "./workspaceLayout";
 
 interface Props {
-  panel: keyof typeof limits;
+  panel: keyof typeof limits | "call panel";
   width: number;
   max: number;
   onResize: (width: number) => void;
@@ -11,7 +11,9 @@ interface Props {
 export default function PanelDivider({ panel, width, max, onResize }: Props) {
   const drag = useRef<{ x: number; width: number } | null>(null);
   const direction = panel === "channels" ? 1 : -1;
-  const min = limits[panel].min;
+  const callPanel = panel === "call panel";
+  const min = callPanel ? 240 : limits[panel].min;
+  const defaultWidth = callPanel ? 320 : 256;
   const resize = (next: number) => onResize(Math.round(Math.min(max, Math.max(min, next))));
 
   return (
@@ -25,7 +27,7 @@ export default function PanelDivider({ panel, width, max, onResize }: Props) {
       aria-valuetext={`${width} pixels`}
       tabIndex={0}
       title="Drag to resize or double-click to reset"
-      className={`absolute inset-y-0 z-30 w-1.5 cursor-col-resize touch-none select-none transition-colors hover:bg-accent/40 focus-visible:bg-accent active:bg-accent ${direction === 1 ? "right-0" : "left-0"}`}
+      className={`${callPanel ? "hidden xl:block" : ""} absolute inset-y-0 z-30 w-1.5 pointer-coarse:w-3 cursor-col-resize touch-none select-none transition-colors hover:bg-accent/40 focus-visible:bg-accent active:bg-accent ${direction === 1 ? "right-0" : "left-0"}`}
       onPointerDown={(event) => {
         if (!event.isPrimary || event.button !== 0) return;
         event.currentTarget.setPointerCapture(event.pointerId);
@@ -39,7 +41,7 @@ export default function PanelDivider({ panel, width, max, onResize }: Props) {
       onLostPointerCapture={() => {
         drag.current = null;
       }}
-      onDoubleClick={() => onResize(256)}
+      onDoubleClick={() => onResize(defaultWidth)}
       onKeyDown={(event) => {
         const step = direction * 16;
         switch (event.key) {
@@ -56,7 +58,7 @@ export default function PanelDivider({ panel, width, max, onResize }: Props) {
             resize(max);
             break;
           case "Enter":
-            onResize(256);
+            onResize(defaultWidth);
             break;
           default:
             return;

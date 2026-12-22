@@ -1,7 +1,8 @@
 /* eslint-disable @next/next/no-img-element */
 "use client";
 
-import React, { useEffect, useRef, useState, useMemo } from "react";
+import { mentionKey } from "./composerKeys";
+import React, { useId, useEffect, useRef, useState, useMemo } from "react";
 import { useMembers } from "../../services/query/useMembers";
 import { getMediaUrl } from "../../lib/media";
 import { Member } from "../../types";
@@ -23,6 +24,7 @@ export default function MentionPickerPopover({
   onClose,
   anchorRef,
 }: MentionPickerPopoverProps) {
+  const listId = useId();
   const popoverRef = useRef<HTMLDivElement>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const { members } = useMembers(guildId);
@@ -46,36 +48,25 @@ export default function MentionPickerPopover({
     setActiveIndex(0);
   }, [filtered.length, query]);
 
-  // Keyboard navigation
+  // Only take keys from this input. An empty search must never trap Tab or Enter.
   useEffect(() => {
-    if (!open) return;
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "ArrowDown") {
-        e.preventDefault();
-        e.stopPropagation();
-        setActiveIndex((prev) => (prev + 1) % Math.max(filtered.length, 1));
-      } else if (e.key === "ArrowUp") {
-        e.preventDefault();
-        e.stopPropagation();
-        setActiveIndex((prev) => (prev <= 0 ? Math.max(filtered.length - 1, 0) : prev - 1));
-      } else if (e.key === "Enter" || e.key === "Tab") {
-        e.preventDefault();
-        e.stopPropagation();
-        if (filtered[activeIndex]) {
-          onSelect(filtered[activeIndex]);
-        }
-      } else if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        onClose();
+    const input = anchorRef.current;
+    if (!open || !input) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      const action = mentionKey(event, filtered.length > 0);
+      if (!action) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (action === "close") onClose();
+      else if (action === "select") onSelect(filtered[activeIndex] ?? filtered[0]);
+      else {
+        const delta = action === "next" ? 1 : -1;
+        setActiveIndex((prev) => (prev + delta + filtered.length) % filtered.length);
       }
     };
-
-    // Use capture phase so we intercept before the textarea's own handler
-    window.addEventListener("keydown", handleKeyDown, true);
-    return () => window.removeEventListener("keydown", handleKeyDown, true);
-  }, [open, filtered, activeIndex, onSelect, onClose]);
+    input.addEventListener("keydown", handleKeyDown);
+    return () => input.removeEventListener("keydown", handleKeyDown);
+  }, [open, filtered, activeIndex, onSelect, onClose, anchorRef]);
 
   // Click outside
   useEffect(() => {
@@ -96,6 +87,18 @@ export default function MentionPickerPopover({
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, [open, onClose, anchorRef]);
 
+  // Keep focus in the text field while exposing the active suggestion to readers.
+  useEffect(() => {
+    const input = anchorRef.current;
+    if (!input || !open || !filtered[activeIndex]) return;
+    input.setAttribute("aria-controls", listId);
+    input.setAttribute("aria-activedescendant", `${listId}-${activeIndex}`);
+    return () => {
+      input.removeAttribute("aria-controls");
+      input.removeAttribute("aria-activedescendant");
+    };
+  }, [anchorRef, open, listId, activeIndex, filtered]);
+
   // Scroll the active item into view
   useEffect(() => {
     if (!open) return;
@@ -108,6 +111,7 @@ export default function MentionPickerPopover({
   return (
     <div
       ref={popoverRef}
+      id={listId}
       className="absolute bottom-full left-0 right-0 mb-1 z-50 max-h-[240px] overflow-y-auto bg-bg-secondary/95 backdrop-blur-md rounded-lg border border-border-custom shadow-2xl animate-fadeIn"
       role="listbox"
       aria-label="Mention suggestions"
@@ -121,9 +125,12 @@ export default function MentionPickerPopover({
           return (
             <button
               key={member.user_id}
+              id={`${listId}-${index}`}
               data-mention-index={index}
               type="button"
               role="option"
+              tabIndex={-1}
+              onMouseDown={(event) => event.preventDefault()}
               aria-selected={index === activeIndex}
               className={`w-full flex items-center gap-2.5 px-2 py-1.5 rounded-md text-left transition-colors cursor-pointer ${
                 index === activeIndex

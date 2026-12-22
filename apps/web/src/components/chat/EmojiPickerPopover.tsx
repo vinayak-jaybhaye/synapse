@@ -56,6 +56,7 @@ export default function EmojiPickerPopover({
           collisionPadding={8}
           aria-label="Emoji picker"
           className="z-[70] w-[min(352px,calc(100vw-16px))] max-h-[calc(100dvh-24px)] overflow-auto rounded-xl border border-border-custom bg-bg-elevated shadow-lg"
+          onEscapeKeyDown={() => anchorRef.current?.focus()}
           onInteractOutside={(event) => {
             if (anchorRef.current?.contains(event.target as Node)) event.preventDefault();
           }}

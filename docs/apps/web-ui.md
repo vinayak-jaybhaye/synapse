@@ -14,7 +14,8 @@ Reserve `border-custom` for dividers and use `border-control-edge` for essential
 | Navigation | `bg-bg-secondary` | Sidebars and toolbars |
 | Recessed | `bg-bg-tertiary` | Community rail and search surfaces |
 | Elevated | `bg-bg-elevated` | Cards, dialogs, composers and popovers |
-| Border | `border-border-custom` | Dividers and control outlines |
+| Border | `border-border-custom` | Decorative dividers |
+| Control boundary | `border-control-edge` | Inputs and essential control outlines |
 | Text | `text-text-primary`, `text-text-secondary`, `text-text-muted` | Content, supporting text and metadata |
 | Primary action | `bg-accent`, `hover:bg-accent-hover`, `text-accent-foreground` | High-emphasis actions |
 | Selection | `bg-surface-selected`, `text-accent-text` | Current navigation and toggles |
@@ -27,6 +28,10 @@ Geist is the default typeface, with Inter and system options in Appearance. Use 
 Shared React components live in `apps/web/src/components/ui`. Reuse `Button`, `IconButton`, `Avatar`, `ProfileCard`, `Dialog`, `ConfirmActionDialog`, `Notice` and `EmptyState`. Shared CSS classes provide the same appearance for native inputs and selects (`ui-input`), labels (`ui-label`), navigation (`ui-nav-row`), panels (`ui-panel-header`), and Radix menus (`ui-menu`, `ui-menu-item`). Use the existing `cn` helper to compose Tailwind classes.
 
 Use account and community identifiers with `Avatar` for deterministic fallback colors. Use the same `ProfileCard` for public profile displays and profile editing previews.
+
+The first skip link jumps to the conversation. Each writable timeline has a second skip control for its composer. Channel changes restore drafts without focusing a text field. Reply and explicit composition actions may move focus. Keep the drawer modal and return focus to the opening control on dismissal. Use the same pointer and keyboard separator for the workspace and call panel.
+
+Enter sends, Shift+Enter inserts a line break, and input method confirmation stays with the native editor. With mention results, arrows navigate, Tab or Enter selects and Escape dismisses. Empty results must leave Tab and Enter available.
 
 Keep dialog titles, labels, focus management, disabled states and keyboard interaction consistent. Destructive actions use a confirmation dialog with a specific action label. Respect reduced-motion preferences and keep status feedback understandable without color alone.
 

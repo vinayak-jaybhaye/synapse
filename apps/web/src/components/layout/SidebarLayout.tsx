@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { PanelLeft, PanelLeftClose, Users } from "lucide-react";
 import { useUIStore } from "../../store/ui-store";
@@ -64,7 +64,11 @@ export default function SidebarLayout() {
     setMobileMembersOpen,
   ]);
 
-  function toggleNavigation() {
+  const opener = useRef<HTMLButtonElement | null>(null);
+  const conversation = useRef<HTMLDivElement>(null);
+
+  function toggleNavigation(event: React.MouseEvent<HTMLButtonElement>) {
+    opener.current = event.currentTarget;
     if (layout.navigationDrawer) setMobileChannelsOpen(!showNavigation);
     else ui.setChannelSidebarCollapsed(!ui.channelSidebarCollapsed);
   }
@@ -86,11 +90,11 @@ export default function SidebarLayout() {
     <IconButton
       label="Toggle members list"
       aria-expanded={!!layout.membersWidth || showMembers}
-      onClick={() =>
-        layout.membersDrawer
-          ? setMobileMembersOpen(!showMembers)
-          : ui.setMembersSidebarCollapsed(!ui.membersSidebarCollapsed)
-      }
+      onClick={(event) => {
+        opener.current = event.currentTarget;
+        if (layout.membersDrawer) setMobileMembersOpen(!showMembers);
+        else ui.setMembersSidebarCollapsed(!ui.membersSidebarCollapsed);
+      }}
     >
       <Users className="size-5" />
     </IconButton>
@@ -98,6 +102,9 @@ export default function SidebarLayout() {
 
   return (
     <div className="flex h-dvh w-full overflow-hidden bg-bg-primary text-text-primary font-sans">
+      <a href="#conversation" className="workspace-skip">
+        Skip to conversation
+      </a>
       {!layout.navigationDrawer && <CommunityRail showAccount={!layout.channelsWidth} />}
       {layout.channelsWidth > 0 && (
         <div
@@ -114,7 +121,12 @@ export default function SidebarLayout() {
         </div>
       )}
       <div className="relative flex h-full min-w-0 flex-1 flex-col bg-bg-primary">
-        <div className="relative min-h-0 min-w-0 flex-1">
+        <div
+          id="conversation"
+          ref={conversation}
+          tabIndex={-1}
+          className="relative min-h-0 min-w-0 flex-1"
+        >
           <ChatArea
             navigationButton={navigationButton}
             membersButton={membersButton}
@@ -150,6 +162,16 @@ export default function SidebarLayout() {
           <Dialog.Overlay className="fixed inset-0 z-40 bg-black/55" />
           <Dialog.Content
             aria-describedby={undefined}
+            onOpenAutoFocus={(event) => {
+              event.preventDefault();
+              (event.target as HTMLElement).focus();
+            }}
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              const target = opener.current;
+              if (target?.isConnected) target.focus({ preventScroll: true });
+              else conversation.current?.focus({ preventScroll: true });
+            }}
             className={`fixed inset-y-0 z-[41] flex w-full bg-bg-secondary shadow-xl ${showNavigation ? "left-0 max-w-[440px]" : "right-0 max-w-[340px]"}`}
           >
             <Dialog.Title className="sr-only">

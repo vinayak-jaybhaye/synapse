@@ -31,6 +31,7 @@ export default function MessageActions({
   canAddReactions = true,
 }: MessageActionsProps) {
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
+  const moveFocus = useRef(false);
   const [mobileAnchor, setMobileAnchor] = useState(false);
   const emojiButtonRef = useRef<HTMLButtonElement>(null);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
@@ -107,8 +108,22 @@ export default function MessageActions({
             </button>
           </DropdownMenu.Trigger>
           <DropdownMenu.Portal>
-            <DropdownMenu.Content align="end" sideOffset={4} className="ui-menu">
-              <DropdownMenu.Item onSelect={onReply} className="ui-menu-item">
+            <DropdownMenu.Content
+              onCloseAutoFocus={(event) => {
+                if (moveFocus.current) event.preventDefault();
+                moveFocus.current = false;
+              }}
+              align="end"
+              sideOffset={4}
+              className="ui-menu"
+            >
+              <DropdownMenu.Item
+                onSelect={() => {
+                  moveFocus.current = true;
+                  onReply();
+                }}
+                className="ui-menu-item"
+              >
                 <Reply className="size-4" /> Reply
               </DropdownMenu.Item>
               <DropdownMenu.Item
@@ -122,7 +137,13 @@ export default function MessageActions({
                 <Smile className="size-4" /> Add reaction
               </DropdownMenu.Item>
               {isAuthor && (
-                <DropdownMenu.Item onSelect={onEdit} className="ui-menu-item">
+                <DropdownMenu.Item
+                  onSelect={() => {
+                    moveFocus.current = true;
+                    onEdit();
+                  }}
+                  className="ui-menu-item"
+                >
                   <Pencil className="size-4" /> Edit message
                 </DropdownMenu.Item>
               )}
@@ -143,6 +164,7 @@ export default function MessageActions({
           open
           onClose={() => setShowEmojiPicker(false)}
           onEmojiSelect={(emoji) => {
+            (mobileAnchor ? menuButtonRef : emojiButtonRef).current?.focus();
             void onAddReaction(messageId, emoji.native);
             setShowEmojiPicker(false);
           }}

@@ -45,6 +45,7 @@ export default function MessageReactions({
               : "bg-bg-secondary border-border-custom opacity-70 cursor-not-allowed"
           }`}
           title={canAddReactions ? undefined : "You do not have permission to react."}
+          aria-pressed={rs.me}
           aria-label={`Toggle reaction ${rs.emoji}`}
         >
           <span>{rs.emoji}</span>

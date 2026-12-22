@@ -3,7 +3,8 @@ import { useDraftStore } from "../../store/draft-store";
 import type { Message } from "../../types";
 
 import { logError } from "@/lib/logging";
-import React, { useEffect, useRef, useState, useCallback } from "react";
+import PanelDivider from "../layout/PanelDivider";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Loader2,
   MessageSquare,
@@ -23,7 +24,7 @@ import { useMessages } from "../../services/query/useMessages";
 import ConversationStart from "../chat/ConversationStart";
 import Notice from "../ui/Notice";
 import MessageTimeline from "../chat/MessageTimeline";
-import MessageComposer from "../chat/MessageComposer";
+import MessageComposer, { SkipToComposer } from "../chat/MessageComposer";
 import TypingIndicator from "../chat/TypingIndicator";
 import { useChannelPermissions } from "../../hooks/usePermissions";
 
@@ -98,7 +99,8 @@ export default function VoiceChannelView({
 
   // Sidebar Resizing States
   const [sidebarWidth, setSidebarWidth] = useState<number>(320);
-  const [isResizing, setIsResizing] = useState<boolean>(false);
+  const gridRef = useRef<HTMLDivElement>(null);
+  const [panelMax, setPanelMax] = useState(480);
 
   // ── Chat State ───────────────────────────────────────────────────────────
   const {
@@ -115,10 +117,12 @@ export default function VoiceChannelView({
   } = useMessages(activeChannelId || undefined);
 
   const draftKey = `voice-chat-${activeChannelId}`;
+  const composerRef = useRef<HTMLTextAreaElement>(null);
   const replyTarget = useDraftStore((state) => state.drafts[draftKey]?.reply);
   const setReplyTarget = React.useCallback(
     (reply: Message | null) => {
       useDraftStore.getState().update(draftKey, { reply });
+      composerRef.current?.focus();
     },
     [draftKey],
   );
@@ -126,39 +130,16 @@ export default function VoiceChannelView({
   const observerRef = useRef<HTMLDivElement>(null);
   const [showScrollBottomBtn, setShowScrollBottomBtn] = useState(false);
 
-  const startWidthRef = useRef(320);
-  const startXRef = useRef(0);
-
-  const startResizing = useCallback(
-    (e: React.MouseEvent) => {
-      e.preventDefault();
-      startXRef.current = e.clientX;
-      startWidthRef.current = sidebarWidth;
-      setIsResizing(true);
-    },
-    [sidebarWidth],
-  );
-
+  // Reflect the grid's 45% cap in both pointer movement and accessible values.
   useEffect(() => {
-    if (!isResizing) return;
-
-    const handleMouseMove = (e: MouseEvent) => {
-      const deltaX = startXRef.current - e.clientX; // drag left to increase width
-      const newWidth = Math.max(240, Math.min(480, startWidthRef.current + deltaX));
-      setSidebarWidth(newWidth);
-    };
-
-    const handleMouseUp = () => {
-      setIsResizing(false);
-    };
-
-    document.addEventListener("mousemove", handleMouseMove);
-    document.addEventListener("mouseup", handleMouseUp);
-    return () => {
-      document.removeEventListener("mousemove", handleMouseMove);
-      document.removeEventListener("mouseup", handleMouseUp);
-    };
-  }, [isResizing]);
+    const grid = gridRef.current;
+    if (!grid) return;
+    const observer = new ResizeObserver(([entry]) => {
+      setPanelMax(Math.max(240, Math.min(480, Math.floor(entry.contentRect.width * 0.45))));
+    });
+    observer.observe(grid);
+    return () => observer.disconnect();
+  }, []);
 
   // Sync custom order when participants change
   useEffect(() => {
@@ -408,6 +389,7 @@ export default function VoiceChannelView({
 
   return (
     <div
+      ref={gridRef}
       style={{ "--voice-panel-width": `${sidebarWidth}px` } as React.CSSProperties}
       className={`grid h-full w-full grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto] bg-bg-primary text-text-primary overflow-hidden font-sans relative ${activePanel ? "xl:grid-cols-[minmax(0,1fr)_min(45%,var(--voice-panel-width))]" : ""}`}
     >
@@ -598,10 +580,11 @@ export default function VoiceChannelView({
       {/* Right Collapsible Panel (Responsive Overlay on Mobile/Tablet, Sidebar on Desktop) */}
       {activePanel && (
         <div className="col-start-1 row-start-2 min-w-0 min-h-0 relative xl:col-start-2 xl:row-start-1 xl:row-span-3 border-l border-border-custom bg-bg-secondary flex flex-col z-10 select-none">
-          {/* Resize Handle (Desktop Only - lg and above) */}
-          <div
-            onMouseDown={startResizing}
-            className="hidden xl:block absolute top-0 left-0 w-1.5 h-full cursor-col-resize hover:bg-accent/40 active:bg-accent transition-colors z-30"
+          <PanelDivider
+            panel="call panel"
+            width={Math.min(sidebarWidth, panelMax)}
+            max={panelMax}
+            onResize={setSidebarWidth}
           />
 
           {/* Panel Header */}
@@ -633,7 +616,7 @@ export default function VoiceChannelView({
           <div className="flex-1 flex flex-col min-h-0">
             {activePanel === "chat" && (
               <div className="flex-1 flex flex-col min-h-0 relative">
-                {/* Messages Scroll Area */}
+                {canSendMessages && <SkipToComposer input={composerRef} />}
                 <div
                   ref={scrollRef}
                   onScroll={handleScroll}
@@ -725,6 +708,8 @@ export default function VoiceChannelView({
                   <div className="relative">
                     <TypingIndicator channelId={activeChannelId} />
                     <MessageComposer
+                      textareaRef={composerRef}
+                      key={draftKey}
                       channelId={activeChannelId}
                       placeholder="Message call chat..."
                       onSent={() => scrollToBottom("smooth")}

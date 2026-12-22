@@ -1,7 +1,8 @@
 "use client";
 
+import { isComposing } from "./composerKeys";
 import { logError } from "@/lib/logging";
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useLayoutEffect, useRef, useCallback } from "react";
 import { useUIStore } from "../../store/ui-store";
 import { Paperclip, Smile, Send } from "lucide-react";
 import EmojiPickerPopover from "./EmojiPickerPopover";
@@ -21,7 +22,18 @@ import { gateway } from "../../features/realtime/gateway";
 // Local keys only. LAN previews over HTTP may lack crypto.randomUUID.
 let nextLocalId = 0;
 
+type InputRef = React.RefObject<HTMLTextAreaElement | null>;
+
+export function SkipToComposer({ input }: { input: InputRef }) {
+  return (
+    <button type="button" className="workspace-skip" onClick={() => input.current?.focus()}>
+      Skip to message composer
+    </button>
+  );
+}
+
 interface MessageComposerProps {
+  textareaRef: InputRef;
   channelId: string;
   placeholder: string;
   onSent: () => void;
@@ -32,6 +44,7 @@ interface MessageComposerProps {
 }
 
 export default function MessageComposer({
+  textareaRef,
   channelId,
   placeholder,
   onSent,
@@ -58,32 +71,27 @@ export default function MessageComposer({
 
   const { canSendMessages } = useChannelPermissions(permissions, isDM);
 
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const highlightRef = useRef<HTMLDivElement>(null);
   const emojiButtonRef = useRef<HTMLButtonElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const adjustTextareaHeight = useCallback(() => {
-    if (textareaRef.current) {
-      textareaRef.current.style.height = "auto";
-      const newHeight = Math.min(textareaRef.current.scrollHeight, 250);
-      textareaRef.current.style.height = `${newHeight}px`;
-      // Sync highlight overlay height
-      if (highlightRef.current) {
-        highlightRef.current.style.height = `${newHeight}px`;
-      }
-    }
-  }, []);
+  const pendingCaret = useRef<number | null>(null);
 
-  // Auto focus the input field on channel load
-  useEffect(() => {
-    setTimeout(() => {
-      if (textareaRef.current) {
-        textareaRef.current.focus();
-        adjustTextareaHeight();
-      }
-    }, 50);
-  }, [draftKey, adjustTextareaHeight]);
+  // Size restored drafts without opening the keyboard. Only selection actions
+  // request a caret move, after React has committed the new textarea value.
+  useLayoutEffect(() => {
+    const input = textareaRef.current;
+    if (!input) return;
+    input.style.height = "auto";
+    input.style.height = `${input.scrollHeight}px`;
+    if (highlightRef.current) highlightRef.current.style.height = input.style.height;
+    const caret = pendingCaret.current;
+    if (caret !== null) {
+      pendingCaret.current = null;
+      input.focus();
+      input.setSelectionRange(caret, caret);
+    }
+  }, [draftKey, inputText, mentions, textareaRef]);
 
   const syncHighlightScroll = () => {
     if (textareaRef.current && highlightRef.current) {
@@ -100,7 +108,6 @@ export default function MessageComposer({
       text: val,
       mentions: editMentions(inputText, mentions, val, e.target.selectionStart),
     });
-    adjustTextareaHeight();
 
     const now = Date.now();
     if (val.length > 0 && now - lastTypingRef.current > 2000) {
@@ -120,7 +127,7 @@ export default function MessageComposer({
         if (charBefore === " " || charBefore === "\n" || lastAtIndex === 0) {
           const query = textUpToCursor.slice(lastAtIndex + 1);
           // Only open if query doesn't contain spaces (still typing the name)
-          if (!query.includes(" ") && query.length <= 32) {
+          if (!/\s/.test(query) && query.length <= 32) {
             setMentionOpen(true);
             setMentionQuery(query);
             mentionTriggerIndexRef.current = lastAtIndex;
@@ -145,6 +152,7 @@ export default function MessageComposer({
       const displayName = member.nickname || member.display_name || member.username;
       const mentionDisplay = `@${displayName} `;
       const newText = before + mentionDisplay + after;
+      pendingCaret.current = before.length + mentionDisplay.length;
 
       update(draftKey, {
         text: newText,
@@ -162,25 +170,15 @@ export default function MessageComposer({
       });
       setMentionOpen(false);
       setMentionQuery("");
-
-      setTimeout(() => {
-        textarea.focus();
-        const newCursorPos = before.length + mentionDisplay.length;
-        textarea.setSelectionRange(newCursorPos, newCursorPos);
-        adjustTextareaHeight();
-      }, 0);
     },
-    [inputText, mentions, draftKey, update, adjustTextareaHeight],
+    [inputText, mentions, draftKey, update, textareaRef],
   );
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    // Don't handle Enter/Tab/Arrow when mention picker is open — it handles them via capture
-    if (mentionOpen && ["ArrowUp", "ArrowDown", "Enter", "Tab", "Escape"].includes(e.key)) {
-      return;
-    }
+    if (e.defaultPrevented || isComposing(e.nativeEvent)) return;
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      handleSubmit(e as unknown as React.FormEvent);
+      e.currentTarget.form?.requestSubmit();
     }
   };
 
@@ -199,8 +197,8 @@ export default function MessageComposer({
       destination: draftKey,
       content: encodeMentions(inputText, mentions),
     });
+    setMentionOpen(false);
     update(draftKey, emptyDraft);
-    if (textareaRef.current) textareaRef.current.style.height = "auto";
   };
 
   const editFailed = (item: OutboxItem) => {
@@ -208,29 +206,24 @@ export default function MessageComposer({
     const { text, mentions, uploads, reply } = item;
     update(draftKey, { text, mentions, uploads, reply });
     textareaRef.current?.focus();
-    requestAnimationFrame(adjustTextareaHeight);
   };
 
   const handleEmojiSelect = (emoji: { native: string }) => {
     const textarea = textareaRef.current;
     if (!textarea) return;
 
+    setShowEmojiPicker(false);
     const start = textarea.selectionStart;
     const end = textarea.selectionEnd;
     const currentText = inputText;
 
     const newText = currentText.substring(0, start) + emoji.native + currentText.substring(end);
+    pendingCaret.current = start + emoji.native.length;
 
     update(draftKey, {
       text: newText,
       mentions: editMentions(inputText, mentions, newText, start + emoji.native.length),
     });
-
-    setTimeout(() => {
-      textarea.focus();
-      textarea.setSelectionRange(start + emoji.native.length, start + emoji.native.length);
-      adjustTextareaHeight();
-    }, 0);
   };
 
   // ─── Drag & Drop & Upload Logic ──────────────────────────────────────────
@@ -402,7 +395,7 @@ export default function MessageComposer({
 
   return (
     <div
-      className={`relative bg-bg-elevated border rounded-xl transition-colors ${
+      className={`message-composer relative bg-bg-elevated border rounded-xl transition-colors ${
         isDragging
           ? "border-accent-border bg-accent/10"
           : "border-control-edge focus-within:border-accent-border"
@@ -433,7 +426,10 @@ export default function MessageComposer({
       )}
 
       {/* Input Bar */}
-      <form onSubmit={handleSubmit} className="px-2.5 py-2 flex items-end gap-2 relative">
+      <form
+        onSubmit={handleSubmit}
+        className="px-1.5 sm:px-2.5 py-2 flex items-end gap-1 sm:gap-2 relative"
+      >
         <input
           type="file"
           multiple
@@ -461,10 +457,7 @@ export default function MessageComposer({
 
           <EmojiPickerPopover
             open={showEmojiPicker}
-            onClose={() => {
-              setShowEmojiPicker(false);
-              textareaRef.current?.focus();
-            }}
+            onClose={() => setShowEmojiPicker(false)}
             onEmojiSelect={handleEmojiSelect}
             anchorRef={emojiButtonRef}
           />
@@ -487,7 +480,7 @@ export default function MessageComposer({
             <div
               ref={highlightRef}
               aria-hidden="true"
-              className="absolute inset-0 pointer-events-none ui-reading composer-reading py-1.5 min-h-[36px] whitespace-pre-wrap break-words overflow-hidden no-scrollbar text-transparent"
+              className="absolute inset-0 pointer-events-none ui-reading composer-reading py-1.5 min-h-[36px] max-h-[min(250px,35dvh)] whitespace-pre-wrap break-words overflow-hidden no-scrollbar text-transparent"
             >
               {mentions.map(({ start, end, userId }, index) => (
                 <React.Fragment key={`${start}-${userId}`}>
@@ -512,7 +505,7 @@ export default function MessageComposer({
             }
             aria-label={placeholder}
             rows={1}
-            className="w-full bg-transparent border-none outline-none focus:outline-none focus:ring-0 focus-visible:outline-none ui-reading composer-reading enabled:placeholder:truncate placeholder:text-text-muted resize-none max-h-[250px] py-1.5 min-h-[36px] no-scrollbar relative z-[1] text-text-primary caret-text-primary"
+            className="w-full bg-transparent border-none outline-none focus:outline-none focus:ring-0 focus-visible:outline-none ui-reading composer-reading enabled:placeholder:truncate placeholder:text-text-muted resize-none max-h-[min(250px,35dvh)] py-1.5 min-h-[36px] no-scrollbar relative z-[1] text-text-primary caret-text-primary"
           />
         </div>
 
@@ -530,7 +523,7 @@ export default function MessageComposer({
           <button
             type="submit"
             disabled={!canSend}
-            className={`size-9 ml-0.5 rounded-lg flex items-center justify-center transition-colors ${
+            className={`size-9 pointer-coarse:size-11 ml-0.5 rounded-lg flex items-center justify-center transition-colors ${
               canSend
                 ? "bg-accent hover:bg-accent-hover text-accent-foreground"
                 : "text-text-muted bg-surface-hover"
