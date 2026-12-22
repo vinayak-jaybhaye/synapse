@@ -228,7 +228,7 @@ export default function ChatArea({
       >
         <Bell className="size-5" />
         {unreadCount > 0 && (
-          <span className="absolute right-0 top-0 min-w-4 rounded-full border-2 border-bg-primary bg-destructive-solid px-1 text-[10px] font-semibold text-white">
+          <span className="absolute right-0 top-0 min-w-4 rounded-full border-2 border-bg-primary bg-destructive-solid px-1 text-xs font-semibold text-white">
             {unreadCount > 99 ? "99+" : unreadCount}
           </span>
         )}

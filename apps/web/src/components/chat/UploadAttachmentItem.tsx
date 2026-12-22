@@ -68,7 +68,7 @@ export default function UploadAttachmentItem({
             <span className="text-xs font-medium text-text-secondary line-clamp-2 break-all">
               {upload.file.name}
             </span>
-            <span className="text-[10px] text-text-muted">{formatSize(upload.file.size)}</span>
+            <span className="text-xs text-text-muted">{formatSize(upload.file.size)}</span>
           </div>
         )}
       </div>
@@ -77,10 +77,10 @@ export default function UploadAttachmentItem({
       {(upload.state === "UPLOADING" || upload.state === "QUEUED") && (
         <div className="absolute inset-x-0 bottom-0 p-3 bg-gradient-to-t from-black/80 to-transparent">
           <div className="flex justify-between items-center mb-1">
-            <span className="text-[10px] font-semibold text-white/90 uppercase tracking-wider">
+            <span className="text-xs font-semibold text-white/90 uppercase tracking-wider">
               {upload.state}
             </span>
-            <span className="text-[10px] font-mono text-white">{Math.round(upload.progress)}%</span>
+            <span className="text-xs font-mono text-white">{Math.round(upload.progress)}%</span>
           </div>
           <div className="h-1.5 w-full bg-black/50 rounded-full overflow-hidden">
             <div
@@ -99,13 +99,13 @@ export default function UploadAttachmentItem({
             Upload Failed
           </span>
           {upload.errorMessage && (
-            <span className="text-[10px] text-destructive text-center mb-2 line-clamp-2 leading-tight">
+            <span className="text-xs text-destructive text-center mb-2 line-clamp-2 leading-tight">
               {upload.errorMessage}
             </span>
           )}
           <button
             onClick={() => onRetry(upload.id)}
-            className="flex items-center gap-1.5 bg-destructive-solid hover:brightness-110 text-white text-[10px] px-2 py-1 rounded-md font-medium transition-colors mt-auto"
+            className="flex items-center gap-1.5 bg-destructive-solid hover:brightness-110 text-white text-xs px-2 py-1 rounded-md font-medium transition-colors mt-auto"
           >
             <RefreshCw className="w-3 h-3" />
             Retry

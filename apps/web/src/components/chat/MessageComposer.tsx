@@ -405,7 +405,7 @@ export default function MessageComposer({
       className={`relative bg-bg-elevated border rounded-xl transition-colors ${
         isDragging
           ? "border-accent-border bg-accent/10"
-          : "border-border-custom/80 focus-within:border-accent-border/70"
+          : "border-control-edge focus-within:border-accent-border"
       }`}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
@@ -487,7 +487,7 @@ export default function MessageComposer({
             <div
               ref={highlightRef}
               aria-hidden="true"
-              className="absolute inset-0 pointer-events-none text-sm py-1.5 min-h-[36px] whitespace-pre-wrap break-words leading-relaxed overflow-hidden no-scrollbar text-transparent"
+              className="absolute inset-0 pointer-events-none ui-reading composer-reading py-1.5 min-h-[36px] whitespace-pre-wrap break-words overflow-hidden no-scrollbar text-transparent"
             >
               {mentions.map(({ start, end, userId }, index) => (
                 <React.Fragment key={`${start}-${userId}`}>
@@ -512,7 +512,7 @@ export default function MessageComposer({
             }
             aria-label={placeholder}
             rows={1}
-            className="w-full bg-transparent border-none outline-none focus:outline-none focus:ring-0 focus-visible:outline-none text-sm enabled:placeholder:truncate placeholder-text-muted resize-none max-h-[250px] py-1.5 min-h-[36px] no-scrollbar leading-relaxed relative z-[1] text-text-primary caret-text-primary"
+            className="w-full bg-transparent border-none outline-none focus:outline-none focus:ring-0 focus-visible:outline-none ui-reading composer-reading enabled:placeholder:truncate placeholder:text-text-muted resize-none max-h-[250px] py-1.5 min-h-[36px] no-scrollbar relative z-[1] text-text-primary caret-text-primary"
           />
         </div>
 

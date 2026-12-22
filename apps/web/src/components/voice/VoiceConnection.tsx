@@ -43,7 +43,7 @@ export default function VoiceConnection() {
           <ArrowUpRight className="size-4 shrink-0 text-text-secondary" />
         </button>
         {(selfState?.server_mute || selfState?.server_deaf) && (
-          <div className="mt-2 flex items-center gap-1.5 text-xxs text-warning">
+          <div className="mt-2 flex items-center gap-1.5 text-xs text-warning">
             <Shield className="size-3.5" /> Server media restrictions apply
           </div>
         )}

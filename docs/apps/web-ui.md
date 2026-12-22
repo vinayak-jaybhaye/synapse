@@ -4,7 +4,9 @@ Synapse is a community communication application. Its visual language uses restr
 
 ## Foundations
 
-The source of truth is [globals.css](../../apps/web/src/app/globals.css). Keep surface, foreground, border, action and feedback colors semantic in every theme. Dark is the default graphite theme, Light uses clean neutral surfaces, Midnight uses blue slate, and OLED uses near-black surfaces. These themes share the same component hierarchy and preserve saved appearance choices.
+The source of truth is [globals.css](../../apps/web/src/app/globals.css). Keep surface, foreground, border, action and feedback colors semantic in every theme. Dark is the default graphite theme, Light uses clean neutral surfaces, Midnight uses blue slate, and OLED uses near-black surfaces. These themes share the same component hierarchy and preserve saved appearance choices. [Appearance settings](../../apps/web/src/lib/appearance-settings.ts) defines the allowed preferences and defaults for startup and the store. Browser chrome follows the canvas color. Emoji Mart shares the palette’s RGB channels.
+
+Reserve `border-custom` for dividers and use `border-control-edge` for essential boundaries. Use `--focus-ring` for keyboard focus and `text-on-media` over darkened media. Check text at 4.5:1 and essential edges at 3:1 against adjacent surfaces, including selected rows.
 
 | Role | Utility | Use |
 | --- | --- | --- |
@@ -18,7 +20,7 @@ The source of truth is [globals.css](../../apps/web/src/app/globals.css). Keep s
 | Selection | `bg-surface-selected`, `text-accent-text` | Current navigation and toggles |
 | Feedback | `text-success`, `text-warning`, `text-destructive`, `text-info` | Status and feedback, accompanied by text or icons |
 
-Geist is the default typeface, with Inter and system options in Appearance. Use 14 px for ordinary text and 12 px for supporting labels at the normal font size. Keep 12 px between the 40 px avatar and message column. Comfortable density uses 16 px between authors and 4 px within groups. Compact uses 8 px and 2 px respectively. Limit prose to 76ch independently of attachments. Lucide icons are typically 16, 18 or 20 px. Shared controls use 8 px radii, cards 12 px, larger call cards and dialogs 16 px, and round avatars. Use the four-pixel spacing scale.
+Geist is the default typeface, with Inter and system options in Appearance. Use `ui-reading` for message bodies, editing and the composer (15/22 px at normal size), `text-sm` for interface copy (14/20 px) and `text-xs` for metadata (12/16 px). Keep labels at least 12 px in Compact and editable fields at least 16 px on phones. Keep the composer and mention overlay on identical metrics. Keep 12 px between the 40 px avatar and message column. Comfortable density uses 16 px between authors and 4 px within groups. Compact uses 8 px and 2 px respectively. Limit prose to 76ch independently of attachments. Lucide icons are typically 16, 18 or 20 px. Shared controls use 8 px radii, cards 12 px, larger call cards and dialogs 16 px, and round avatars. Use the four-pixel spacing scale.
 
 ## Components
 

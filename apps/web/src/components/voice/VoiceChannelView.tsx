@@ -647,7 +647,7 @@ export default function VoiceChannelView({
                       {isFetchingNextPage ? (
                         <Loader2 className="h-5 w-5 text-accent-text animate-spin" />
                       ) : (
-                        <span className="text-[10px] text-text-muted">Load more history</span>
+                        <span className="text-xs text-text-muted">Load more history</span>
                       )}
                     </div>
                   )}
@@ -705,7 +705,7 @@ export default function VoiceChannelView({
                 {/* Message Composer & Reply Target Bar */}
                 <div className="shrink-0 bg-bg-secondary z-10 px-4 pb-3">
                   {replyTarget && (
-                    <div className="bg-bg-tertiary border border-border-custom border-b-0 rounded-t px-3 py-1 flex items-center justify-between text-[10px] text-text-secondary">
+                    <div className="bg-bg-tertiary border border-border-custom border-b-0 rounded-t px-3 py-1 flex items-center justify-between text-xs text-text-secondary">
                       <div className="flex items-center gap-1 truncate">
                         <span>Replying to</span>
                         <span className="font-semibold text-text-primary">

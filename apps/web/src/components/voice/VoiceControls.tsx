@@ -133,7 +133,7 @@ export default function VoiceControls({ compact = false }: { compact?: boolean }
             ) : (
               <Icon className={compact ? "size-4" : "size-5"} />
             )}
-            {!compact && <span className="text-xxs font-medium">{shortLabel}</span>}
+            {!compact && <span className="text-xs font-medium">{shortLabel}</span>}
           </button>
         );
       })}
@@ -151,7 +151,7 @@ export default function VoiceControls({ compact = false }: { compact?: boolean }
           <PhoneOff className={compact ? "size-4" : "size-5"} />
         )}
         {!compact && (
-          <span className="text-xxs font-medium">
+          <span className="text-xs font-medium">
             {transition === "joining" ? "Cancel" : "Leave"}
           </span>
         )}

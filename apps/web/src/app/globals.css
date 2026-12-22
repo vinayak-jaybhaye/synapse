@@ -11,13 +11,18 @@
   color-scheme: dark;
   --bg-primary: #1a1b20;
   --bg-secondary: #15161a;
-  --bg-tertiary: #101115;
-  --bg-elevated: #23252b;
+  --bg-tertiary-rgb: 16, 17, 21;
+  --bg-tertiary: rgb(var(--bg-tertiary-rgb));
+  --bg-elevated-rgb: 35, 37, 43;
+  --bg-elevated: rgb(var(--bg-elevated-rgb));
   --border-color: #30323a;
-  --text-primary: #f2f2f5;
+  --control-edge: #747887;
+  --text-primary-rgb: 242, 242, 245;
+  --text-primary: rgb(var(--text-primary-rgb));
   --text-secondary: #c3c5cf;
   --text-muted: #9295a3;
-  --accent: #7361df;
+  --accent-rgb: 115, 97, 223;
+  --accent: rgb(var(--accent-rgb));
   --accent-hover: #6451ce;
   --accent-text: #b6aaff;
   --accent-border: #a294f5;
@@ -34,14 +39,16 @@
 }
 
 :root {
+  --on-media: #ffffff;
   --community-violet: #7661c7;
   --community-blue: #3769ab;
   --community-teal: #207e79;
   --community-berry: #a54e77;
   --community-amber: #a8642e;
   --community-green: #367c56;
-  --font-size-base: 14px;
-  --text-xxs: 0.6875rem;
+  --font-size-base: 0.875rem;
+  --reading-size: 0.9375rem;
+  --reading-leading: 1.375rem;
   --font-sans-custom: var(--font-geist-sans), system-ui, sans-serif;
   --transition-fast: 140ms ease;
   --transition-base: 180ms ease;
@@ -58,21 +65,26 @@
   color-scheme: light;
   --bg-primary: #ffffff;
   --bg-secondary: #f6f7f9;
-  --bg-tertiary: #ebedf2;
-  --bg-elevated: #f9f9fc;
+  --bg-tertiary-rgb: 235, 237, 242;
+  --bg-tertiary: rgb(var(--bg-tertiary-rgb));
+  --bg-elevated-rgb: 249, 249, 252;
+  --bg-elevated: rgb(var(--bg-elevated-rgb));
   --border-color: #dfe1e7;
-  --text-primary: #20212b;
+  --control-edge: #757987;
+  --text-primary-rgb: 32, 33, 43;
+  --text-primary: rgb(var(--text-primary-rgb));
   --text-secondary: #4c5060;
-  --text-muted: #6b7080;
-  --accent: #6754d2;
+  --text-muted: #555a69;
+  --accent-rgb: 103, 84, 210;
+  --accent: rgb(var(--accent-rgb));
   --accent-hover: #5742ba;
-  --accent-text: #5843bd;
+  --accent-text: #503ba9;
   --accent-border: #7561d0;
   --accent-foreground: #ffffff;
   --destructive: #b32640;
   --destructive-solid: #b32640;
-  --success: #14764e;
-  --warning: #986010;
+  --success: #126943;
+  --warning: #875309;
   --info: #205da7;
   --shadow-sm: 0 1px 2px rgb(26 27 32 / 5%);
   --shadow-md: 0 8px 24px rgb(26 27 32 / 9%);
@@ -97,13 +109,18 @@
 .theme-midnight {
   --bg-primary: #151e2d;
   --bg-secondary: #101925;
-  --bg-tertiary: #0b121e;
-  --bg-elevated: #1d293b;
+  --bg-tertiary-rgb: 11, 18, 30;
+  --bg-tertiary: rgb(var(--bg-tertiary-rgb));
+  --bg-elevated-rgb: 29, 41, 59;
+  --bg-elevated: rgb(var(--bg-elevated-rgb));
   --border-color: #2d3b50;
-  --text-primary: #edf2fa;
+  --control-edge: #75839a;
+  --text-primary-rgb: 237, 242, 250;
+  --text-primary: rgb(var(--text-primary-rgb));
   --text-secondary: #c2cde0;
   --text-muted: #94a5bf;
-  --accent: #566bc9;
+  --accent-rgb: 86, 107, 201;
+  --accent: rgb(var(--accent-rgb));
   --accent-hover: #475ab4;
   --accent-text: #b5c4ff;
   --accent-border: #8a9def;
@@ -113,13 +130,18 @@
 .theme-oled {
   --bg-primary: #09090b;
   --bg-secondary: #101013;
-  --bg-tertiary: #000000;
-  --bg-elevated: #19191e;
+  --bg-tertiary-rgb: 0, 0, 0;
+  --bg-tertiary: rgb(var(--bg-tertiary-rgb));
+  --bg-elevated-rgb: 25, 25, 30;
+  --bg-elevated: rgb(var(--bg-elevated-rgb));
   --border-color: #29292f;
-  --text-primary: #f4f4f6;
+  --control-edge: #71717e;
+  --text-primary-rgb: 244, 244, 246;
+  --text-primary: rgb(var(--text-primary-rgb));
   --text-secondary: #c5c5cf;
   --text-muted: #9696a2;
-  --accent: #7361df;
+  --accent-rgb: 115, 97, 223;
+  --accent: rgb(var(--accent-rgb));
   --accent-hover: #6451ce;
   --accent-text: #b6aaff;
   --accent-border: #a294f5;
@@ -131,6 +153,7 @@
 .theme-light,
 .theme-midnight,
 .theme-oled {
+  --focus-ring: var(--accent-border);
   --accent-muted: color-mix(in srgb, var(--accent) 14%, transparent);
   --surface-hover: color-mix(in srgb, var(--text-primary) 6%, transparent);
   --surface-selected: color-mix(in srgb, var(--accent) 14%, var(--bg-secondary));
@@ -143,10 +166,11 @@
 /* 3. Typography Scale Classes
    -------------------------------------------------------------------------- */
 .font-size-compact {
-  --font-size-base: 13px;
-  --text-xxs: 0.6875rem;
-  --text-xs: 0.6875rem;
-  --text-sm: 0.75rem;
+  --font-size-base: 0.8125rem;
+  --reading-size: 0.875rem;
+  --reading-leading: 1.25rem;
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
   --text-base: 0.875rem;
   --text-lg: 1rem;
   --text-xl: 1.125rem;
@@ -154,8 +178,9 @@
 }
 
 .font-size-normal {
-  --font-size-base: 14px;
-  --text-xxs: 0.6875rem;
+  --font-size-base: 0.875rem;
+  --reading-size: 0.9375rem;
+  --reading-leading: 1.375rem;
   --text-xs: 0.75rem;
   --text-sm: 0.875rem;
   --text-base: 1rem;
@@ -165,8 +190,9 @@
 }
 
 .font-size-large {
-  --font-size-base: 16px;
-  --text-xxs: 0.75rem;
+  --font-size-base: 1rem;
+  --reading-size: 1.0625rem;
+  --reading-leading: 1.5625rem;
   --text-xs: 0.875rem;
   --text-sm: 1rem;
   --text-base: 1.125rem;
@@ -203,6 +229,11 @@
 }
 
 @layer components {
+  .ui-reading.ui-input,
+  .ui-reading {
+    font-size: var(--reading-size);
+    line-height: var(--reading-leading);
+  }
   .conversation-column {
     @apply mx-auto w-full max-w-4xl;
   }
@@ -221,6 +252,8 @@
   --color-bg-secondary: var(--bg-secondary);
   --color-bg-tertiary: var(--bg-tertiary);
   --color-bg-elevated: var(--bg-elevated);
+  --color-control-edge: var(--control-edge);
+  --color-on-media: var(--on-media);
   --color-border-custom: var(--border-color);
 
   --color-text-primary: var(--text-primary);
@@ -243,12 +276,6 @@
 
   --font-sans: var(--font-sans-custom);
   --font-mono: var(--font-geist-mono), monospace;
-
-}
-
-@theme {
-  --text-xxs: 0.6875rem;
-  --text-xxs--line-height: 1rem;
 }
 
 /* 7. Global Element Styles
@@ -266,8 +293,8 @@ body {
 }
 
 /* Keyboard focus stays visible without changing component geometry. */
-:where(button, a, input, select, [tabindex]):not(.ui-input):focus-visible {
-  outline: 2px solid var(--accent-border);
+:where(button, a, input, select, textarea, [tabindex]):not(.ui-input):focus-visible {
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
@@ -619,33 +646,15 @@ em-emoji-picker {
   display: flex;
   width: 100%;
   height: min(435px, calc(100dvh - 112px));
-  --rgb-background: 35, 37, 43;
-  --rgb-color: 242, 242, 245;
-  --rgb-input: 26, 27, 32;
-  --rgb-accent: 115, 97, 223;
+  --rgb-background: var(--bg-elevated-rgb);
+  --rgb-color: var(--text-primary-rgb);
+  --rgb-input: var(--bg-tertiary-rgb);
+  --rgb-accent: var(--accent-rgb);
   --color-border: var(--border-color);
   --font-family: var(--font-sans-custom);
   --border-radius: 12px;
   --shadow: none;
 }
-.theme-light em-emoji-picker {
-  --rgb-background: 249, 249, 252;
-  --rgb-color: 32, 33, 43;
-  --rgb-input: 235, 237, 242;
-  --rgb-accent: 103, 84, 210;
-}
-.theme-midnight em-emoji-picker {
-  --rgb-background: 29, 41, 59;
-  --rgb-color: 237, 242, 250;
-  --rgb-input: 21, 30, 45;
-  --rgb-accent: 86, 107, 201;
-}
-.theme-oled em-emoji-picker {
-  --rgb-background: 25, 25, 30;
-  --rgb-color: 244, 244, 246;
-  --rgb-input: 9, 9, 11;
-}
-
 /* Shared product controls. Utilities may customize layout without restating states. */
 @layer components {
   .ui-button {
@@ -655,16 +664,16 @@ em-emoji-picker {
     @apply bg-accent text-accent-foreground hover:bg-accent-hover;
   }
   .ui-button-secondary {
-    @apply border border-border-custom bg-bg-elevated text-text-primary hover:bg-surface-hover;
+    @apply border border-control-edge bg-bg-elevated text-text-primary hover:bg-surface-hover;
   }
   .ui-button-ghost {
     @apply text-text-secondary hover:bg-surface-hover hover:text-text-primary;
   }
   .ui-button-danger {
-    @apply bg-destructive-solid text-white hover:brightness-110;
+    @apply bg-destructive-solid text-white hover:brightness-90;
   }
   .ui-button-compact {
-    @apply min-h-8 px-3 text-xs;
+    @apply min-h-9 px-3 text-xs;
   }
   .ui-icon-button {
     @apply inline-flex size-9 shrink-0 items-center justify-center rounded-lg text-text-muted transition-colors hover:bg-surface-hover hover:text-text-primary disabled:opacity-40;
@@ -674,13 +683,13 @@ em-emoji-picker {
     @apply bg-surface-selected text-accent-text;
   }
   .ui-input {
-    @apply min-h-10 w-full rounded-lg border border-border-custom bg-bg-primary px-3 py-2 text-sm text-text-primary outline-none placeholder:text-text-muted disabled:opacity-50;
+    @apply min-h-10 w-full rounded-lg border border-control-edge bg-bg-primary px-3 py-2 text-sm text-text-primary outline-none placeholder:text-text-muted disabled:opacity-50;
     transition:
       border-color var(--transition-fast),
       box-shadow var(--transition-fast);
   }
   .ui-input:focus {
-    border-color: var(--accent-border);
+    border-color: var(--focus-ring);
     box-shadow: 0 0 0 3px var(--accent-muted);
     outline: none;
   }
@@ -700,7 +709,8 @@ em-emoji-picker {
     @apply text-xs font-semibold text-text-muted;
   }
   .ui-heading {
-    @apply text-lg font-semibold tracking-tight text-text-primary;
+    @apply text-base font-semibold tracking-tight text-text-primary;
+    line-height: 1.375;
   }
   .ui-nav-row {
     @apply flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-sm font-medium text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary;
@@ -735,5 +745,32 @@ em-emoji-picker {
   }
   .ui-menu-item[data-disabled] {
     @apply opacity-40;
+  }
+}
+
+/* Match the mention overlay to its textarea, including mobile zoom prevention. */
+@media (max-width: 639px) {
+  :is(input, select, textarea, [contenteditable="true"], .composer-reading) {
+    font-size: max(16px, var(--font-size-base));
+  }
+  .composer-reading {
+    font-size: max(16px, var(--reading-size));
+    line-height: 1.5;
+  }
+}
+@media (pointer: coarse) {
+  .ui-button-primary {
+    min-height: 44px;
+  }
+}
+@media (forced-colors: active) {
+  .ui-input:focus,
+  :focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+  .ui-button,
+  .ui-icon-button {
+    border: 1px solid ButtonText;
   }
 }

@@ -37,7 +37,7 @@ export default function Dialog({
         <RadixDialog.Content className={cn("ui-dialog", className)}>
           <header className="ui-dialog-header">
             <div className="min-w-0">
-              <RadixDialog.Title className="ui-heading">{title}</RadixDialog.Title>
+              <RadixDialog.Title className="ui-heading text-xl">{title}</RadixDialog.Title>
               {description && (
                 <RadixDialog.Description className="mt-1 text-sm text-text-muted">
                   {description}

@@ -63,7 +63,7 @@ export default function MessageEditForm({
         onKeyDown={handleKeyDown}
         aria-label="Edit message"
         rows={1}
-        className="ui-input leading-relaxed resize-none scrollbar-thin overflow-y-auto"
+        className="ui-input ui-reading resize-none scrollbar-thin overflow-y-auto"
       />
       <div className="flex items-center justify-between flex-wrap gap-2">
         <span className="text-xs text-text-muted">Enter to save · Esc to cancel</span>

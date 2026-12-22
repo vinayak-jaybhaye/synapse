@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useLayoutEffect } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import {
   bindAccountQueryClient,
@@ -53,7 +53,7 @@ export default function Providers({ children }: { children: React.ReactNode }) {
   const fontFamily = useUIStore((s) => s.fontFamily);
   const messageDensity = useUIStore((s) => s.messageDensity);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const root = document.documentElement;
     const classesToRemove = Array.from(root.classList).filter(
       (c) =>
@@ -68,6 +68,8 @@ export default function Providers({ children }: { children: React.ReactNode }) {
     root.classList.add(`font-size-${fontSize}`);
     root.classList.add(`font-family-${fontFamily}`);
     root.classList.add(`density-${messageDensity}`);
+    const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    if (meta) meta.content = getComputedStyle(root).getPropertyValue("--bg-primary").trim();
   }, [theme, fontSize, fontFamily, messageDensity]);
 
   return (

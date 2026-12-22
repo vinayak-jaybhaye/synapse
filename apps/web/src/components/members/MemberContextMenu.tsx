@@ -372,7 +372,7 @@ export default function MemberContextMenu({
             <span>Kick Member</span>
           </div>
           {!canKick && (
-            <span className="absolute right-3 hidden group-hover:block text-xxs text-destructive select-none bg-destructive/20 px-1 py-0.5 rounded border border-destructive/20">
+            <span className="absolute right-3 hidden group-hover:block text-xs text-destructive select-none bg-destructive/20 px-1 py-0.5 rounded border border-destructive/20">
               {getDisableReason()}
             </span>
           )}
@@ -389,7 +389,7 @@ export default function MemberContextMenu({
             <span>Ban Member</span>
           </div>
           {!canBan && (
-            <span className="absolute right-3 hidden group-hover:block text-xxs text-destructive select-none bg-destructive/20 px-1 py-0.5 rounded border border-destructive/20">
+            <span className="absolute right-3 hidden group-hover:block text-xs text-destructive select-none bg-destructive/20 px-1 py-0.5 rounded border border-destructive/20">
               {getDisableReason()}
             </span>
           )}

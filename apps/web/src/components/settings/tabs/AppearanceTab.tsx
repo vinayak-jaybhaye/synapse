@@ -121,7 +121,7 @@ export default function AppearanceTab() {
                   <div className="text-sm font-semibold text-text-primary truncate">
                     {option.label}
                   </div>
-                  <div className="text-xxs text-text-muted truncate">{option.description}</div>
+                  <div className="text-xs text-text-muted truncate">{option.description}</div>
                 </div>
                 <span
                   className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${theme === option.id ? "border-accent bg-accent text-accent-foreground" : "border-border-custom bg-bg-primary"}`}
@@ -176,7 +176,7 @@ export default function AppearanceTab() {
                 <span className="font-semibold" style={{ fontSize: size.size }}>
                   Aa
                 </span>
-                <span className="text-xxs">{size.label}</span>
+                <span className="text-xs">{size.label}</span>
               </button>
             ))}
           </div>
@@ -184,9 +184,9 @@ export default function AppearanceTab() {
         <div className="rounded-lg border border-border-custom bg-bg-primary p-3 leading-relaxed">
           <div className="flex items-baseline gap-2">
             <span className="font-semibold text-text-primary">Alex</span>
-            <span className="text-xxs text-text-muted">10:24 AM</span>
+            <span className="text-xs text-text-muted">10:24 AM</span>
           </div>
-          <p className="text-sm text-text-secondary">Hey, anyone around for a quick chat?</p>
+          <p className="ui-reading text-text-secondary">Hey, anyone around for a quick chat?</p>
         </div>
       </section>
 

@@ -95,7 +95,7 @@ function ChannelItem({
           )}
           {connected && <span className="text-xs font-medium text-success">Live</span>}
           {transition && (
-            <span className="text-xxs text-warning">
+            <span className="text-xs text-warning">
               {transition === "joining" ? "Joining" : "Leaving"}
             </span>
           )}
@@ -239,11 +239,7 @@ export default function ChannelSidebar({ onChannelClick }: { onChannelClick?: ()
     >
       <header className="ui-panel-header px-3 gap-2">
         {onChannelClick && (
-          <IconButton
-            label="Back to conversation"
-            onClick={onChannelClick}
-            className="size-8"
-          >
+          <IconButton label="Back to conversation" onClick={onChannelClick} className="size-8">
             <ArrowLeft className="size-5" />
           </IconButton>
         )}

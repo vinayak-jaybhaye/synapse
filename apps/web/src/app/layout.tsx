@@ -1,3 +1,4 @@
+import { appearanceScript } from "../lib/appearance-settings";
 import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono, Inter } from "next/font/google";
 import "./globals.css";
@@ -39,7 +40,6 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  themeColor: "#1a1b20",
 };
 
 export default function RootLayout({
@@ -54,6 +54,7 @@ export default function RootLayout({
       suppressHydrationWarning
     >
       <body className="min-h-full flex flex-col bg-bg-primary text-text-primary antialiased">
+        <script dangerouslySetInnerHTML={{ __html: appearanceScript }} />
         <AuthInitializer />
         <Providers>
           <ErrorBoundary>{children}</ErrorBoundary>

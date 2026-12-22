@@ -91,7 +91,7 @@ export default function MessageContent({ msg, grouped }: MessageContentProps) {
   return (
     <div className="flex min-w-0 flex-col gap-2">
       {msg.content && (
-        <p className="max-w-[76ch] text-text-primary text-sm select-text whitespace-pre-wrap leading-[1.55] [overflow-wrap:anywhere]">
+        <p className="max-w-[76ch] text-text-primary ui-reading select-text whitespace-pre-wrap [overflow-wrap:anywhere]">
           {hasMentions ? renderContentWithMentions(msg.content, memberMap) : msg.content}
           {grouped && msg.edited_at && (
             <span className="ml-1.5 text-xs text-text-muted">(edited)</span>

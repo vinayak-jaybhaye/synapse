@@ -48,7 +48,7 @@ export default function MessageReactions({
           aria-label={`Toggle reaction ${rs.emoji}`}
         >
           <span>{rs.emoji}</span>
-          <span className="text-[10px] text-text-secondary">{rs.count}</span>
+          <span className="text-xs text-text-secondary">{rs.count}</span>
         </button>
       ))}
     </div>

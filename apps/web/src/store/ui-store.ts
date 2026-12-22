@@ -1,9 +1,10 @@
+import { readAppearance, readPreference, type Appearance } from "../lib/appearance-settings";
 import { create } from "zustand";
 
-export type ThemeType = "dark" | "light" | "midnight" | "oled";
-export type FontSize = "compact" | "normal" | "large";
-export type FontFamily = "inter" | "geist" | "system-ui";
-export type MessageDensity = "compact" | "comfortable";
+export type ThemeType = Appearance["theme"];
+export type FontSize = Appearance["fontSize"];
+export type FontFamily = Appearance["fontFamily"];
+export type MessageDensity = Appearance["messageDensity"];
 
 interface UIState {
   // Modal states
@@ -67,17 +68,9 @@ interface UIState {
 }
 
 export const useUIStore = create<UIState>((set) => {
-  // Helper to load from localStorage safely
-  const getLocalStorageItem = (key: string, defaultValue: string) => {
-    if (typeof window !== "undefined") {
-      return localStorage.getItem(key) || defaultValue;
-    }
-    return defaultValue;
-  };
-
   const getLocalStorageNumber = (key: string, defaultValue: number) => {
     if (typeof window !== "undefined") {
-      const val = localStorage.getItem(key);
+      const val = readPreference(key);
       return val ? parseInt(val, 10) : defaultValue;
     }
     return defaultValue;
@@ -85,7 +78,7 @@ export const useUIStore = create<UIState>((set) => {
 
   const getLocalStorageBoolean = (key: string, defaultValue: boolean) => {
     if (typeof window !== "undefined") {
-      const val = localStorage.getItem(key);
+      const val = readPreference(key);
       return val !== null ? val === "true" : defaultValue;
     }
     return defaultValue;
@@ -152,28 +145,28 @@ export const useUIStore = create<UIState>((set) => {
       set({ membersSidebarWidth: width });
     },
 
-    theme: getLocalStorageItem("synapse_theme", "dark") as ThemeType,
+    theme: readAppearance("theme"),
     setTheme: (theme) => {
       if (typeof window !== "undefined") {
         localStorage.setItem("synapse_theme", theme);
       }
       set({ theme });
     },
-    fontSize: getLocalStorageItem("synapse_font_size", "normal") as FontSize,
+    fontSize: readAppearance("fontSize"),
     setFontSize: (size) => {
       if (typeof window !== "undefined") {
         localStorage.setItem("synapse_font_size", size);
       }
       set({ fontSize: size });
     },
-    fontFamily: getLocalStorageItem("synapse_font_family", "geist") as FontFamily,
+    fontFamily: readAppearance("fontFamily"),
     setFontFamily: (family) => {
       if (typeof window !== "undefined") {
         localStorage.setItem("synapse_font_family", family);
       }
       set({ fontFamily: family });
     },
-    messageDensity: getLocalStorageItem("synapse_message_density", "comfortable") as MessageDensity,
+    messageDensity: readAppearance("messageDensity"),
     setMessageDensity: (density) => {
       if (typeof window !== "undefined") {
         localStorage.setItem("synapse_message_density", density);

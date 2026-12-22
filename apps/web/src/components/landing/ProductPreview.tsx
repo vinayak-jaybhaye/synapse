@@ -76,7 +76,7 @@ export default function ProductPreview({ compact = false }: { compact?: boolean 
             <Users className="ml-auto size-4 text-text-muted" />
           </div>
           <div className="flex flex-1 flex-col justify-center gap-4 p-3 sm:p-4">
-            <div className="flex items-center gap-2 text-xxs text-text-muted">
+            <div className="flex items-center gap-2 text-xs text-text-muted">
               <span className="h-px flex-1 bg-border-custom" />
               Today
               <span className="h-px flex-1 bg-border-custom" />
@@ -87,7 +87,7 @@ export default function ProductPreview({ compact = false }: { compact?: boolean 
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-x-2">
                     <span className="text-xs font-semibold">{message.name}</span>
-                    <span className="text-xxs text-text-muted">{message.time}</span>
+                    <span className="text-xs text-text-muted">{message.time}</span>
                   </div>
                   <p className="mt-0.5 text-xs leading-relaxed text-text-secondary">
                     {message.text}
@@ -110,7 +110,7 @@ export default function ProductPreview({ compact = false }: { compact?: boolean 
           </span>
           <div className="min-w-0">
             <p className="text-xs font-semibold">Lounge</p>
-            <p className="text-xxs text-success">Voice connected</p>
+            <p className="text-xs text-success">Voice connected</p>
           </div>
         </div>
         <div className="flex gap-2">

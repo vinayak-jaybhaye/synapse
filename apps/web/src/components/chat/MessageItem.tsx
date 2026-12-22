@@ -75,7 +75,7 @@ export default React.memo(function MessageItem({
       className={`message-row flex gap-3 group hover:bg-surface-hover -mx-2 px-2 rounded-lg transition-colors relative pointer-coarse:pr-10 ${isHighlighted ? "animate-message-highlight" : ""}`}
     >
       {grouped ? (
-        <div className="flex w-10 shrink-0 items-start justify-center pt-1 text-xxs tabular-nums text-text-muted">
+        <div className="flex w-10 shrink-0 items-start justify-center pt-1 text-xs tabular-nums text-text-muted">
           <time
             aria-hidden="true"
             title={timestamp}
@@ -125,7 +125,7 @@ export default React.memo(function MessageItem({
               {timestamp}
             </time>
             {msg.edited_at && !msg.deleted && (
-              <span className="text-xxs text-text-muted">(edited)</span>
+              <span className="text-xs text-text-muted">(edited)</span>
             )}
           </div>
         )}

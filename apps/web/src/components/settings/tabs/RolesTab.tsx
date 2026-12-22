@@ -207,7 +207,7 @@ export default function RolesTab() {
                     aria-label="Display role members separately"
                     checked={editRoleHoisted}
                     onChange={(e) => setEditRoleHoisted(e.target.checked)}
-                    className="size-4 rounded border-border-custom shrink-0 cursor-pointer"
+                    className="size-4 rounded border-control-edge shrink-0 cursor-pointer"
                   />
                 </div>
               </div>
@@ -230,7 +230,7 @@ export default function RolesTab() {
                         aria-label={p.name}
                         checked={isEnabled}
                         onChange={() => togglePermission(p.bit)}
-                        className="size-4 rounded border-border-custom shrink-0 cursor-pointer"
+                        className="size-4 rounded border-control-edge shrink-0 cursor-pointer"
                       />
                     </div>
                   );

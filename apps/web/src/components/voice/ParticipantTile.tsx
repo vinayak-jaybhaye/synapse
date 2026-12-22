@@ -425,7 +425,7 @@ export default function ParticipantTile({
       <div
         className={cn(
           "absolute inset-x-2 top-2 z-10 flex items-start justify-between gap-1",
-          isVideoActive && "text-white",
+          isVideoActive && "text-on-media",
         )}
       >
         <div className="flex items-center gap-1.5 rounded-lg bg-bg-elevated/90 px-2 py-1.5 text-xs text-text-muted">
