@@ -107,6 +107,9 @@ func (h *Handler) GetDMs(c *gin.Context) {
 		return
 	}
 
+	if dms == nil {
+		dms = []DMChannelResponse{}
+	}
 	c.JSON(http.StatusOK, dms)
 }
 
