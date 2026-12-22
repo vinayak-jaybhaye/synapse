@@ -1,15 +1,24 @@
 import { useRef } from "react";
-import { limits } from "./workspaceLayout";
+import { limits, sidebarDragWidth } from "./workspaceLayout";
 
-interface Props {
-  panel: keyof typeof limits | "call panel";
+type Props = {
   width: number;
   max: number;
   onResize: (width: number) => void;
-}
+} & (
+  | { panel: keyof typeof limits; savedWidth: number; onCollapse: () => void }
+  | { panel: "call panel"; savedWidth?: never; onCollapse?: never }
+);
 
-export default function PanelDivider({ panel, width, max, onResize }: Props) {
-  const drag = useRef<{ x: number; width: number } | null>(null);
+export default function PanelDivider({
+  panel,
+  width,
+  max,
+  onResize,
+  savedWidth,
+  onCollapse,
+}: Props) {
+  const drag = useRef<{ x: number; width: number; savedWidth: number } | null>(null);
   const direction = panel === "channels" ? 1 : -1;
   const callPanel = panel === "call panel";
   const min = callPanel ? 240 : limits[panel].min;
@@ -26,16 +35,33 @@ export default function PanelDivider({ panel, width, max, onResize }: Props) {
       aria-valuenow={width}
       aria-valuetext={`${width} pixels`}
       tabIndex={0}
-      title="Drag to resize or double-click to reset"
+      title={
+        callPanel
+          ? "Drag to resize or double-click to reset"
+          : "Drag to resize, drag past the minimum to collapse, or double-click to reset"
+      }
       className={`${callPanel ? "hidden xl:block" : ""} absolute inset-y-0 z-30 w-1.5 pointer-coarse:w-3 cursor-col-resize touch-none select-none transition-colors hover:bg-accent/40 focus-visible:bg-accent active:bg-accent ${direction === 1 ? "right-0" : "left-0"}`}
       onPointerDown={(event) => {
         if (!event.isPrimary || event.button !== 0) return;
         event.currentTarget.setPointerCapture(event.pointerId);
-        drag.current = { x: event.clientX, width };
+        drag.current = { x: event.clientX, width, savedWidth: savedWidth ?? width };
       }}
       onPointerMove={(event) => {
         if (drag.current && event.currentTarget.hasPointerCapture(event.pointerId)) {
-          resize(drag.current.width + direction * (event.clientX - drag.current.x));
+          const deltaX = event.clientX - drag.current.x;
+          if (callPanel) {
+            resize(drag.current.width - deltaX);
+            return;
+          }
+          const next = sidebarDragWidth(panel, drag.current.width, deltaX);
+          if (next === 0) {
+            // Preserve the preference from before the drag, even on a constrained screen.
+            onResize(drag.current.savedWidth);
+            drag.current = null;
+            onCollapse();
+          } else {
+            resize(next);
+          }
         }
       }}
       onLostPointerCapture={() => {

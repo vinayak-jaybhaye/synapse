@@ -5,6 +5,15 @@ export const limits = {
   members: { min: 180, max: 480 },
 };
 
+// Leave room to park a divider at its minimum without accidentally hiding it.
+const collapseDistance = 24;
+
+export function sidebarDragWidth(panel: keyof typeof limits, startWidth: number, deltaX: number) {
+  const { min } = limits[panel];
+  const requested = startWidth + (panel === "channels" ? deltaX : -deltaX);
+  return requested <= min - collapseDistance ? 0 : Math.max(min, requested);
+}
+
 interface Preferences {
   channelSidebarWidth: number;
   membersSidebarWidth: number;

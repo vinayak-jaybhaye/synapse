@@ -128,6 +128,8 @@ export default function SidebarLayout() {
             panel="channels"
             width={layout.channelsWidth}
             max={layout.channelsMax}
+            savedWidth={ui.channelSidebarWidth}
+            onCollapse={() => ui.setChannelSidebarCollapsed(true)}
             onResize={ui.setChannelSidebarWidth}
           />
         </div>
@@ -156,6 +158,8 @@ export default function SidebarLayout() {
             panel="members"
             width={layout.membersWidth}
             max={layout.membersMax}
+            savedWidth={ui.membersSidebarWidth}
+            onCollapse={() => ui.setMembersSidebarCollapsed(true)}
             onResize={ui.setMembersSidebarWidth}
           />
           <MembersSidebar />

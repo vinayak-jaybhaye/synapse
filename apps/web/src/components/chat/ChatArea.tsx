@@ -246,7 +246,7 @@ export default function ChatArea({
   if (!activeChannelId || (!activeChannel && !activeDM)) {
     return (
       <main className="flex h-full min-h-0 flex-col bg-bg-primary">
-        <header className="ui-panel-header justify-between">
+        <header className="ui-panel-header conversation-inset justify-between">
           <div className="flex min-w-0 items-center gap-2">
             {navigationButton}
             <span className="truncate text-sm font-semibold">
@@ -320,9 +320,9 @@ export default function ChatArea({
     : activeChannel?.name;
   return (
     <main className="flex h-full min-h-0 w-full flex-col bg-bg-primary relative">
-      <header className="ui-panel-header bg-bg-primary px-4 sm:px-7">
+      <header className="ui-panel-header bg-bg-primary conversation-inset">
         {navigationButton}
-        <div className="conversation-column min-w-0 flex items-center justify-between gap-3">
+        <div className="conversation-column flex items-center justify-between gap-3">
           <div className="flex min-w-0 flex-1 items-center gap-3">
             {activeDM ? (
               <Avatar
@@ -359,7 +359,7 @@ export default function ChatArea({
       <div
         ref={scrollRef}
         onScroll={handleScroll}
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 sm:px-7"
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain conversation-inset"
         role="region"
         aria-label={`Messages in ${title}`}
       >
@@ -422,7 +422,7 @@ export default function ChatArea({
       )}
 
       {/* Message Composer & Reply Target Bar */}
-      <div className="shrink-0 bg-bg-primary z-10 px-4 sm:px-7 pb-4">
+      <div className="shrink-0 bg-bg-primary z-10 conversation-inset pb-4">
         <div className="conversation-column">
           {replyTarget && (
             <div className="bg-bg-secondary border border-border-custom border-b-0 rounded-t-xl px-4 py-2 flex items-center justify-between text-xs text-text-secondary">

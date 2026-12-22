@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   workspaceLayout,
+  sidebarDragWidth,
   railWidth,
   conversationWidth,
 } from "../src/components/layout/workspaceLayout.ts";
@@ -57,5 +58,19 @@ test("layout protects the center through continuous resizing and invalid saved s
         layout.membersWidth;
       assert.ok(center >= Math.min(width, conversationWidth));
     }
+  }
+});
+
+test("channel and member dividers collapse only after dragging beyond the minimum", () => {
+  for (const [panel, min, direction] of [
+    ["channels", 240, 1],
+    ["members", 180, -1],
+  ]) {
+    const dragTo = (width) => sidebarDragWidth(panel, 320, direction * (width - 320));
+    assert.equal(dragTo(360), 360);
+    assert.equal(dragTo(min), min);
+    assert.equal(dragTo(min - 23), min);
+    assert.equal(dragTo(min - 24), 0);
+    assert.equal(dragTo(0), 0);
   }
 });
