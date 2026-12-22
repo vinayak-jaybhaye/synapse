@@ -1,649 +1,502 @@
-/* eslint-disable @next/next/no-img-element */
 "use client";
 
-import { logError } from "@/lib/logging";
-import React, { useState, useEffect } from "react";
+import { useState } from "react";
+import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
+import {
+  ArrowLeft,
+  ChevronDown,
+  ChevronRight,
+  Hash,
+  Lock,
+  MessageCircle,
+  MoreHorizontal,
+  Plus,
+  Search,
+  Settings,
+  UserPlus,
+  Volume2,
+  X,
+} from "lucide-react";
+import { ConnectionState } from "livekit-client";
 import { useGuildStore } from "../../store/guild-store";
 import { useChannelStore } from "../../store/channel-store";
 import { useUIStore } from "../../store/ui-store";
 import { useAuthStore } from "../../store/auth-store";
-import { getMediaUrl } from "../../lib/media";
+import { usePresenceStore } from "../../store/presence-store";
 import { useGuilds } from "../../services/query/useGuilds";
 import { useChannels } from "../../services/query/useChannels";
 import { useDMs } from "../../services/query/useDMs";
 import { useChannelPermissions, useGuildPermissions } from "../../hooks/usePermissions";
-import { Channel } from "../../types";
-import {
-  Hash,
-  Volume2,
-  Lock,
-  ChevronDown,
-  Plus,
-  Settings,
-  UserPlus,
-  MessageSquare,
-  Mic,
-  MicOff,
-  Headphones,
-  Calendar,
-  ChevronRight,
-  ArrowLeft,
-  X,
-  Video,
-} from "lucide-react";
-import VoiceConnection from "../voice/VoiceConnection";
-import VoiceParticipantsList from "../voice/VoiceParticipantsList";
-import { useVoice } from "../../features/voice/useVoice";
+import { Channel, PermissionFlags, hasPermission } from "../../types";
+import { getMediaUrl } from "../../lib/media";
+import { cn } from "../../lib/utils";
 import { useVoiceStore } from "../../features/voice/voiceStore";
-
-interface ChannelItemProps {
-  ch: Channel;
-  activeChannelId: string | null;
-  handleChannelSelect: (id: string, type: number) => void;
-  setActiveChannelSettingsId: (id: string) => void;
-  setShowChannelSettings: (open: boolean) => void;
-}
+import VoiceConnection from "../voice/VoiceConnection";
+import VoiceDeviceSettings from "../voice/VoiceDeviceSettings";
+import VoiceParticipantsList from "../voice/VoiceParticipantsList";
+import Avatar from "../ui/Avatar";
+import { Button, IconButton } from "../ui/Button";
+import EmptyState from "../ui/EmptyState";
 
 function ChannelItem({
-  ch,
-  activeChannelId,
-  handleChannelSelect,
-  setActiveChannelSettingsId,
-  setShowChannelSettings,
-}: ChannelItemProps) {
-  const { canViewChannel, canManageChannels } = useChannelPermissions(ch.permissions);
-  const activeVoiceChannelId = useVoiceStore((s) => s.activeChannelId);
-
-  if (!canViewChannel && ch.id !== "private-placeholder") return null;
-
-  const isActive = activeChannelId === ch.id;
-  const isVoiceJoined = activeVoiceChannelId === ch.id;
+  channel,
+  selected,
+  onSelect,
+}: {
+  channel: Channel;
+  selected: boolean;
+  onSelect: (channel: Channel) => void;
+}) {
+  const { canViewChannel, canManageChannels, canConnect } = useChannelPermissions(
+    channel.permissions,
+  );
+  const joined = useVoiceStore((s) => s.activeChannelId === channel.id);
+  const transition = useVoiceStore((s) => (joined ? s.transition : null));
+  const connected = useVoiceStore(
+    (s) => joined && s.connectionState === ConnectionState.Connected && !s.transition,
+  );
+  const isVoice = channel.type === 1;
+  const Icon = isVoice ? Volume2 : Hash;
+  if (!canViewChannel && channel.id !== "private-placeholder") return null;
 
   return (
-    <>
-      <button
-        onClick={() => handleChannelSelect(ch.id, ch.type)}
-        className={`w-full flex items-center justify-between px-2 py-1.5 rounded-md text-sm text-left transition-colors cursor-pointer group ${
-          isActive || isVoiceJoined
-            ? "bg-bg-primary text-text-primary font-semibold"
-            : "text-text-secondary hover:bg-bg-primary/40 hover:text-text-primary"
-        }`}
+    <div>
+      <div
+        className={cn(
+          "group relative flex items-center rounded-lg",
+          selected && "bg-surface-selected",
+        )}
       >
-        <div className="flex items-center gap-2 min-w-0">
-          {ch.type === 0 ? (
-            <Hash className="h-4 w-4 shrink-0 text-text-muted" />
-          ) : (
-            <Volume2
-              className={`h-4 w-4 shrink-0 ${isVoiceJoined ? "text-green-500" : "text-text-muted"}`}
-            />
+        <button
+          type="button"
+          onClick={() => onSelect(channel)}
+          aria-current={selected ? "page" : undefined}
+          className={cn(
+            "ui-nav-row min-w-0 flex-1 text-left",
+            selected && "text-accent-text",
+            canManageChannels && "pr-1",
           )}
-          <span className="truncate">{ch.name}</span>
-        </div>
-
-        <div className="flex items-center gap-1.5 shrink-0 opacity-100 lg:opacity-0 lg:group-hover:opacity-100 transition-opacity">
-          {ch.id === "private-placeholder" ? <Lock className="h-3 w-3 text-text-muted" /> : null}
-          {canManageChannels && (
-            <Settings
-              className="h-3.5 w-3.5 text-text-muted hover:text-text-primary cursor-pointer"
-              onClick={(e) => {
-                e.stopPropagation();
-                setActiveChannelSettingsId(ch.id);
-                setShowChannelSettings(true);
-              }}
-            />
+        >
+          <Icon
+            className={cn(
+              "size-[18px] shrink-0",
+              connected
+                ? "text-success"
+                : joined
+                  ? "text-warning"
+                  : selected
+                    ? "text-accent-text"
+                    : "text-text-muted",
+            )}
+          />
+          <span className="min-w-0 flex-1 truncate">{channel.name}</span>
+          {((isVoice && !canConnect) || channel.id === "private-placeholder") && (
+            <Lock className="size-3.5 shrink-0 text-text-muted" />
           )}
-        </div>
-      </button>
-      {/* Show connected participants under voice channels */}
-      {ch.type === 1 && <VoiceParticipantsList channelId={ch.id} />}
-    </>
+          {connected && <span className="text-xs font-medium text-success">Live</span>}
+          {transition && (
+            <span className="text-xxs text-warning">
+              {transition === "joining" ? "Joining" : "Leaving"}
+            </span>
+          )}
+        </button>
+        {canManageChannels && (
+          <IconButton
+            label={`Settings for ${channel.name}`}
+            className="size-8 mr-0.5 opacity-100 lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100"
+            onClick={() => {
+              useUIStore.getState().setActiveChannelSettingsId(channel.id);
+              useUIStore.getState().setShowChannelSettings(true);
+            }}
+          >
+            <Settings className="size-4" />
+          </IconButton>
+        )}
+      </div>
+      {isVoice && <VoiceParticipantsList channelId={channel.id} />}
+    </div>
   );
 }
 
-interface ChannelSidebarProps {
-  onChannelClick?: () => void;
+function NavigationSection({
+  title,
+  children,
+  collapsed,
+  onToggle,
+  onAdd,
+}: {
+  title: string;
+  children: React.ReactNode;
+  collapsed?: boolean;
+  onToggle?: () => void;
+  onAdd?: () => void;
+}) {
+  return (
+    <section className="space-y-1">
+      <div className="flex min-h-8 items-center justify-between gap-2 pl-2">
+        {onToggle ? (
+          <button
+            type="button"
+            onClick={onToggle}
+            aria-expanded={!collapsed}
+            className="ui-section-label flex min-w-0 items-center gap-1.5 hover:text-text-primary"
+          >
+            {collapsed ? (
+              <ChevronRight className="size-3.5 shrink-0" />
+            ) : (
+              <ChevronDown className="size-3.5 shrink-0" />
+            )}
+            <span className="truncate">{title}</span>
+          </button>
+        ) : (
+          <h2 className="ui-section-label">{title}</h2>
+        )}
+        {onAdd && (
+          <IconButton label={`Add to ${title}`} onClick={onAdd} className="size-7">
+            <Plus className="size-4" />
+          </IconButton>
+        )}
+      </div>
+      {!collapsed && <div className="space-y-0.5">{children}</div>}
+    </section>
+  );
 }
 
-export default function ChannelSidebar({ onChannelClick }: ChannelSidebarProps = {}) {
+export default function ChannelSidebar({ onChannelClick }: { onChannelClick?: () => void } = {}) {
   const { guilds } = useGuilds();
-  const { activeGuildId } = useGuildStore();
+  const activeGuildId = useGuildStore((s) => s.activeGuildId);
   const { activeChannelId, selectChannel } = useChannelStore();
+  const user = useAuthStore((s) => s.user);
+  const statuses = usePresenceStore((s) => s.statuses);
   const {
-    setShowCreateChannel,
-    setShowGuildSettings,
-    setGuildSettingsTab,
-    setShowCreateDM,
-    setShowInviteModal,
-    setShowChannelSettings,
-    setActiveChannelSettingsId,
-  } = useUIStore();
-  const { user } = useAuthStore();
-
-  const { channels } = useChannels(activeGuildId || undefined);
-  const { dms } = useDMs();
-  const safeDMs = dms || [];
-
-  const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
-
-  // Real voice state from LiveKit integration
-  const { joinVoice, toggleMute, toggleDeafen } = useVoice();
+    channels,
+    isLoading: channelsLoading,
+    error: channelsError,
+  } = useChannels(activeGuildId || undefined);
+  const { dms, isLoading: dmsLoading } = useDMs();
   const activeVoiceChannelId = useVoiceStore((s) => s.activeChannelId);
-  const activeVoiceGuildId = useVoiceStore((s) => s.activeGuildId);
-  const selfState = useVoiceStore((s) => s.selfState);
-  const { room } = useVoiceStore();
-
-  // Device settings states
-  const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
-  const [audioInputs, setAudioInputs] = useState<MediaDeviceInfo[]>([]);
-  const [videoInputs, setVideoInputs] = useState<MediaDeviceInfo[]>([]);
-  const [audioOutputs, setAudioOutputs] = useState<MediaDeviceInfo[]>([]);
-
-  const [selectedMic, setSelectedMic] = useState<string>("");
-  const [selectedCam, setSelectedCam] = useState<string>("");
-  const [selectedSpk, setSelectedSpk] = useState<string>("");
-
-  useEffect(() => {
-    if (!isSettingsOpen) return;
-    navigator.mediaDevices.enumerateDevices().then((devices) => {
-      setAudioInputs(devices.filter((d) => d.kind === "audioinput"));
-      setVideoInputs(devices.filter((d) => d.kind === "videoinput"));
-      setAudioOutputs(devices.filter((d) => d.kind === "audiooutput"));
-    });
-  }, [isSettingsOpen]);
-
-  const handleMicChange = async (deviceId: string) => {
-    setSelectedMic(deviceId);
-    if (room) {
-      try {
-        await room.switchActiveDevice("audioinput", deviceId);
-      } catch (err) {
-        logError("[Voice] Failed to switch microphone input device:", err);
-      }
-    }
-  };
-
-  const handleCamChange = async (deviceId: string) => {
-    setSelectedCam(deviceId);
-    if (room) {
-      try {
-        await room.switchActiveDevice("videoinput", deviceId);
-      } catch (err) {
-        logError("[Voice] Failed to switch video camera input device:", err);
-      }
-    }
-  };
-
-  const handleSpkChange = async (deviceId: string) => {
-    setSelectedSpk(deviceId);
-    if (room) {
-      try {
-        await room.switchActiveDevice("audiooutput", deviceId);
-      } catch (err) {
-        logError("[Voice] Failed to switch audio output speaker device:", err);
-      }
-    }
-  };
-
-  const activeGuild = guilds.find((g) => g.id === activeGuildId);
-  const { canManageChannels: canManageGuildChannels } = useGuildPermissions(
-    activeGuild?.permissions,
+  const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
+  const [query, setQuery] = useState("");
+  const guild = guilds.find((item) => item.id === activeGuildId);
+  const permissions = useGuildPermissions(guild?.permissions);
+  const canOpenSettings =
+    permissions.canManageGuild ||
+    permissions.canManageRoles ||
+    permissions.canKickMembers ||
+    permissions.canBanMembers ||
+    permissions.canViewAuditLog;
+  const search = query.trim().toLowerCase();
+  const matches = (name: string) => name.toLowerCase().includes(search);
+  const matchesChannel = (channel: Channel) =>
+    matches(channel.name) ||
+    channels.some((parent) => parent.id === channel.parent_channel_id && matches(parent.name));
+  const available = channels.filter(
+    (channel) =>
+      (channel.type === 0 || channel.type === 1) &&
+      (hasPermission(channel.permissions, PermissionFlags.VIEW_CHANNEL) ||
+        channel.id === "private-placeholder"),
   );
-  const { canManageGuild, canCreateInstantInvite } = useGuildPermissions(activeGuild?.permissions);
+  const visible = available.filter(matchesChannel);
+  const createChannel = permissions.canManageChannels
+    ? () => useUIStore.getState().setShowCreateChannel(true)
+    : undefined;
+  const directMessages = dms.filter(
+    (dm) =>
+      matches(dm.recipient.display_name || dm.recipient.username) || matches(dm.recipient.username),
+  );
 
-  const toggleCategory = (catId: string) => {
-    setCollapsedCategories((prev) => ({ ...prev, [catId]: !prev[catId] }));
-  };
-
-  const handleChannelSelect = (channelId: string, type: number) => {
-    if (type === 1) {
-      if (activeVoiceChannelId !== channelId) {
-        joinVoice(activeGuildId!, channelId);
-      }
-      selectChannel(channelId);
-    } else {
-      selectChannel(channelId);
-    }
+  const select = (channelId: string | null) => {
+    selectChannel(channelId);
     onChannelClick?.();
   };
-
-  // Group channels by category
-  const categories = channels.filter((c) => c.type === 2); // Category type = 2
-  const textChannels = channels.filter((c) => c.type === 0 && !c.parent_channel_id);
-  const voiceChannels = channels.filter((c) => c.type === 1 && !c.parent_channel_id);
-
-  const getChannelsInCategory = (catId: string) => {
-    return channels.filter((c) => c.parent_channel_id === catId);
+  const handleSelect = (channel: Channel) => select(channel.id);
+  const openSettings = () => {
+    const tab = permissions.canManageGuild
+      ? "overview"
+      : permissions.canManageRoles
+        ? "roles"
+        : permissions.canKickMembers || permissions.canBanMembers
+          ? "members"
+          : "audit_logs";
+    useUIStore.getState().setGuildSettingsTab(tab);
+    useUIStore.getState().setShowGuildSettings(true);
   };
 
+  const renderChannels = (items: Channel[]) =>
+    items.map((channel) => (
+      <ChannelItem
+        key={channel.id}
+        channel={channel}
+        selected={activeChannelId === channel.id}
+        onSelect={handleSelect}
+      />
+    ));
+
   return (
-    <div className="flex flex-col h-full w-full bg-bg-secondary select-none">
-      {/* 1. Sidebar Header */}
-      <div
-        className={`relative border-b border-border-custom px-4 flex items-end shrink-0 shadow-sm transition-all duration-300 overflow-hidden ${
-          activeGuild?.banner_key ? "h-32" : "h-12"
-        }`}
-        style={
-          activeGuild?.banner_key
-            ? {
-                backgroundImage: `url(${getMediaUrl(activeGuild.banner_key)})`,
-                backgroundSize: "cover",
-                backgroundPosition: "center",
-              }
-            : undefined
-        }
-      >
-        {activeGuild?.banner_key && (
-          <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/20 to-black/40 z-0 pointer-events-none" />
+    <aside
+      className="flex h-full min-h-0 w-full flex-col bg-bg-secondary"
+      aria-label={guild ? `${guild.name} channels` : "Direct messages"}
+    >
+      <header className="ui-panel-header px-3 gap-2">
+        {onChannelClick && (
+          <IconButton
+            label="Back to conversation"
+            onClick={onChannelClick}
+            className="size-8"
+          >
+            <ArrowLeft className="size-5" />
+          </IconButton>
         )}
-        <div className="relative z-10 w-full flex items-center justify-between h-12 pb-1">
-          {activeGuild ? (
-            <>
-              <div className="flex items-center gap-2 min-w-0 flex-1 mr-2">
-                {onChannelClick && (
-                  <button
-                    onClick={onChannelClick}
-                    className="p-1 hover:bg-white/10 rounded text-text-secondary hover:text-text-primary transition-colors cursor-pointer shrink-0"
-                    title="Back to Chat"
-                  >
-                    <ArrowLeft className="h-4 w-4" />
-                  </button>
-                )}
-                <span className="font-bold text-text-primary truncate drop-shadow-md">
-                  {activeGuild.name}
-                </span>
-              </div>
-              <div className="flex items-center gap-1 shrink-0">
-                {canCreateInstantInvite && (
-                  <button
-                    onClick={() => setShowInviteModal(true)}
-                    className="p-1 hover:bg-bg-tertiary/60 rounded text-text-secondary hover:text-text-primary backdrop-blur-sm transition-colors cursor-pointer"
-                    title="Invite People"
-                  >
-                    <UserPlus className="h-4 w-4" />
-                  </button>
-                )}
-                {canManageGuildChannels && (
-                  <button
-                    onClick={() => setShowCreateChannel(true)}
-                    className="p-1 hover:bg-bg-tertiary/60 rounded text-text-secondary hover:text-text-primary backdrop-blur-sm transition-colors cursor-pointer"
-                    title="Create Channel"
-                  >
-                    <Plus className="h-4 w-4" />
-                  </button>
-                )}
-                {canManageGuild && (
-                  <button
-                    onClick={() => {
-                      setGuildSettingsTab("roles");
-                      setShowGuildSettings(true);
-                    }}
-                    className="p-1 hover:bg-bg-tertiary/60 rounded text-text-secondary hover:text-text-primary backdrop-blur-sm transition-colors cursor-pointer"
-                    title="Server Settings"
-                  >
-                    <Settings className="h-4 w-4" />
-                  </button>
-                )}
-              </div>
-            </>
-          ) : (
-            <div className="flex items-center gap-2 min-w-0">
-              {onChannelClick && (
-                <button
-                  onClick={onChannelClick}
-                  className="p-1 hover:bg-white/10 rounded text-text-secondary hover:text-text-primary transition-colors cursor-pointer shrink-0"
-                  title="Back to Chat"
-                >
-                  <ArrowLeft className="h-4 w-4" />
-                </button>
-              )}
-              <span className="font-bold text-text-primary">Direct Messages</span>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* 2. Channel & Categories List */}
-      <div className="flex-1 overflow-y-auto px-2 py-3 space-y-4">
-        {activeGuild ? (
-          <>
-            {/* Future Placeholder extension points: Events */}
-            <div className="px-2 py-1 flex items-center justify-between text-text-muted hover:text-text-primary cursor-pointer text-xs font-semibold uppercase tracking-wider">
-              <div className="flex items-center gap-2">
-                <Calendar className="h-3.5 w-3.5" />
-                <span>Events</span>
-              </div>
-              <span className="bg-bg-tertiary px-1.5 py-0.5 rounded text-[10px]">0</span>
-            </div>
-
-            {channels.length === 0 && (
-              <div className="flex flex-col items-center justify-center p-4 mt-4 text-center bg-bg-primary/50 rounded-lg border border-border-custom/50 mx-2">
-                <Hash className="h-8 w-8 text-text-muted mb-2" />
-                <h3 className="text-text-primary font-medium text-sm">No Channels</h3>
-                <p className="text-text-muted text-xs mt-1 mb-3">
-                  Get the conversation started by creating a channel.
-                </p>
-                <button
-                  onClick={() => setShowCreateChannel(true)}
-                  className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold px-3 py-1.5 rounded-md transition-colors cursor-pointer"
-                >
-                  Create Channel
-                </button>
-              </div>
-            )}
-
-            {/* Uncategorized text/voice channels */}
-            {textChannels.length > 0 && (
-              <div>
-                <div className="flex items-center justify-between text-text-muted text-[11px] font-bold uppercase tracking-wider px-2 mb-1">
-                  <span>Text Channels</span>
-                  <Plus
-                    className="h-3.5 w-3.5 hover:text-text-primary cursor-pointer"
-                    onClick={() => {
-                      setShowCreateChannel(true);
-                    }}
-                  />
-                </div>
-                <div className="space-y-0.5">
-                  {textChannels.map((ch) => (
-                    <ChannelItem
-                      key={ch.id}
-                      ch={ch}
-                      activeChannelId={activeChannelId}
-                      handleChannelSelect={handleChannelSelect}
-                      setActiveChannelSettingsId={setActiveChannelSettingsId}
-                      setShowChannelSettings={setShowChannelSettings}
-                    />
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {voiceChannels.length > 0 && (
-              <div>
-                <div className="flex items-center justify-between text-text-muted text-[11px] font-bold uppercase tracking-wider px-2 mb-1">
-                  <span>Voice Channels</span>
-                  <Plus
-                    className="h-3.5 w-3.5 hover:text-text-primary cursor-pointer"
-                    onClick={() => {
-                      setShowCreateChannel(true);
-                    }}
-                  />
-                </div>
-                <div className="space-y-0.5">
-                  {voiceChannels.map((ch) => (
-                    <ChannelItem
-                      key={ch.id}
-                      ch={ch}
-                      activeChannelId={activeChannelId}
-                      handleChannelSelect={handleChannelSelect}
-                      setActiveChannelSettingsId={setActiveChannelSettingsId}
-                      setShowChannelSettings={setShowChannelSettings}
-                    />
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Categories */}
-            {categories.map((cat) => {
-              const isCollapsed = collapsedCategories[cat.id];
-              const catChannels = getChannelsInCategory(cat.id);
-
-              return (
-                <div key={cat.id} className="space-y-1">
-                  <div className="flex items-center justify-between px-1 text-text-muted text-[11px] font-bold uppercase tracking-wider">
-                    <button
-                      onClick={() => toggleCategory(cat.id)}
-                      className="flex items-center gap-1 hover:text-text-primary text-left cursor-pointer"
-                    >
-                      {isCollapsed ? (
-                        <ChevronRight className="h-3 w-3 shrink-0" />
-                      ) : (
-                        <ChevronDown className="h-3 w-3 shrink-0" />
-                      )}
-                      <span className="truncate">{cat.name}</span>
-                    </button>
-                    <Plus
-                      className="h-3.5 w-3.5 hover:text-text-primary cursor-pointer"
-                      onClick={() => {
-                        setShowCreateChannel(true);
-                      }}
-                    />
-                  </div>
-
-                  {!isCollapsed && (
-                    <div className="pl-2 space-y-0.5">
-                      {catChannels.map((ch) => (
-                        <ChannelItem
-                          key={ch.id}
-                          ch={ch}
-                          activeChannelId={activeChannelId}
-                          handleChannelSelect={handleChannelSelect}
-                          setActiveChannelSettingsId={setActiveChannelSettingsId}
-                          setShowChannelSettings={setShowChannelSettings}
-                        />
-                      ))}
-                      {catChannels.length === 0 && (
-                        <span className="text-text-muted/65 text-xs italic pl-6 block py-0.5">
-                          Empty category
-                        </span>
-                      )}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </>
+        {guild ? (
+          <Avatar
+            id={guild.id}
+            name={guild.name}
+            mediaKey={guild.icon_key}
+            className="size-8 rounded-lg"
+          />
         ) : (
-          /* Direct Messages View */
-          <div className="space-y-2">
-            <div className="flex items-center justify-between text-text-muted text-xxs font-bold uppercase tracking-wider px-2">
-              <span className="select-none">Direct Messages</span>
-              <Plus
-                className="h-3.5 w-3.5 hover:text-text-primary cursor-pointer"
-                onClick={() => setShowCreateDM(true)}
-              />
-            </div>
-
-            <button
-              onClick={() => {
-                selectChannel(null);
-                onChannelClick?.();
-              }}
-              className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-sm text-left transition-colors cursor-pointer ${
-                activeChannelId === null
-                  ? "bg-bg-primary text-text-primary font-semibold"
-                  : "text-text-secondary hover:bg-bg-primary/45 hover:text-text-primary"
-              }`}
-            >
-              <MessageSquare className="h-4 w-4 text-text-muted" />
-              <span>Synapse Welcome</span>
-            </button>
-
-            {/* Active DM list */}
-            {safeDMs.length > 0 && (
-              <div className="pt-2 space-y-0.5">
-                {safeDMs.map((dm) => {
-                  const isActive = activeChannelId === dm.channel_id;
-                  const initials = dm.recipient.username
-                    ? dm.recipient.username.substring(0, 1).toUpperCase()
-                    : "U";
-
-                  return (
-                    <button
-                      key={dm.channel_id}
-                      onClick={() => {
-                        selectChannel(dm.channel_id);
-                        onChannelClick?.();
-                      }}
-                      className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-sm text-left transition-colors cursor-pointer group ${
-                        isActive
-                          ? "bg-bg-primary text-text-primary font-semibold"
-                          : "text-text-secondary hover:bg-bg-primary/40 hover:text-text-primary"
-                      }`}
-                    >
-                      <div className="relative shrink-0 h-8 w-8 rounded-full bg-indigo-500 flex items-center justify-center font-bold text-white text-xs select-none overflow-hidden">
-                        {dm.recipient.avatar_key ? (
-                          <img
-                            src={getMediaUrl(dm.recipient.avatar_key)}
-                            alt={dm.recipient.username}
-                            className="w-full h-full object-cover"
-                          />
-                        ) : (
-                          initials
-                        )}
-                        <div className="absolute bottom-0 right-0 h-2.5 w-2.5 bg-emerald-500 border-[2px] border-bg-tertiary rounded-full" />
-                      </div>
-                      <span className="truncate">
-                        {dm.recipient.display_name || dm.recipient.username}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-
-            {safeDMs.length === 0 && (
-              <div className="pt-4 px-2">
-                <span className="text-text-muted text-[11px] block select-none">
-                  Start a conversation by sending a direct message.
-                </span>
-              </div>
-            )}
-          </div>
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-surface-selected text-accent-text">
+            <MessageCircle className="size-5" />
+          </span>
         )}
-      </div>
+        <div className="min-w-0 flex-1">
+          <h1 className="truncate text-sm font-semibold text-text-primary">
+            {guild?.name || "Direct messages"}
+          </h1>
+          <p className="truncate text-xs text-text-muted">
+            {guild ? "Community" : "Conversations"}
+          </p>
+        </div>
+        {guild && (permissions.canCreateInstantInvite || createChannel || canOpenSettings) && (
+          <DropdownMenu.Root>
+            <DropdownMenu.Trigger asChild>
+              <IconButton label="Community actions">
+                <MoreHorizontal className="size-5" />
+              </IconButton>
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Portal>
+              <DropdownMenu.Content align="end" sideOffset={6} className="ui-menu">
+                {permissions.canCreateInstantInvite && (
+                  <DropdownMenu.Item
+                    className="ui-menu-item"
+                    onSelect={() => useUIStore.getState().setShowInviteModal(true)}
+                  >
+                    <UserPlus className="size-4" /> Invite people
+                  </DropdownMenu.Item>
+                )}
+                {createChannel && (
+                  <DropdownMenu.Item className="ui-menu-item" onSelect={createChannel}>
+                    <Plus className="size-4" /> Create channel
+                  </DropdownMenu.Item>
+                )}
+                {canOpenSettings && (
+                  <DropdownMenu.Item className="ui-menu-item" onSelect={openSettings}>
+                    <Settings className="size-4" /> Server settings
+                  </DropdownMenu.Item>
+                )}
+              </DropdownMenu.Content>
+            </DropdownMenu.Portal>
+          </DropdownMenu.Root>
+        )}
+        {!guild && (
+          <IconButton
+            label="New direct message"
+            onClick={() => useUIStore.getState().setShowCreateDM(true)}
+          >
+            <Plus className="size-5" />
+          </IconButton>
+        )}
+      </header>
 
-      {/* 3. Voice Connection State (shown when in a voice channel in this guild) */}
-      {activeVoiceChannelId && activeVoiceGuildId === activeGuildId && (
-        <VoiceConnection
-          channelName={channels.find((c) => c.id === activeVoiceChannelId)?.name || "Voice Channel"}
+      {guild?.banner_key && (
+        <div
+          className="mx-3 mt-3 h-20 shrink-0 rounded-lg bg-cover bg-center"
+          style={{ backgroundImage: `url(${getMediaUrl(guild.banner_key)})` }}
         />
       )}
-
-      {/* 4. User settings bar profile footer */}
-      <div className="h-14 bg-bg-tertiary border-t border-border-custom px-2.5 flex items-center justify-between shrink-0">
-        <div className="flex flex-col min-w-0 max-w-[130px] overflow-hidden">
-          <span className="text-sm font-semibold text-text-primary truncate">
-            {user?.username || "Guest User"}
-          </span>
-          <div className="flex items-center gap-1.5 min-w-0">
-            <div className="h-1.5 w-1.5 bg-emerald-500 rounded-full shrink-0" />
-            <span className="text-[10px] text-text-muted truncate">Online</span>
-          </div>
-        </div>
-
-        {/* Action icons */}
-        <div className="flex items-center gap-0.5 shrink-0">
-          <button
-            onClick={toggleMute}
-            className="p-1.5 hover:bg-bg-secondary rounded text-text-secondary hover:text-text-primary cursor-pointer"
-            title={selfState?.self_mute ? "Unmute Mic" : "Mute Mic"}
+      <div className="relative mx-3 mt-4 mb-2 shrink-0">
+        <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-text-muted" />
+        <input
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          aria-label={guild ? "Filter channels" : "Filter conversations"}
+          placeholder={guild ? "Find a channel" : "Find a conversation"}
+          className="ui-input min-h-9 bg-bg-tertiary pl-9 pr-8 text-xs"
+        />
+        {query && (
+          <IconButton
+            label="Clear search"
+            onClick={() => setQuery("")}
+            className="absolute right-1 top-1/2 size-7 -translate-y-1/2"
           >
-            {selfState?.self_mute ? (
-              <MicOff className="h-4 w-4 text-red-500" />
-            ) : (
-              <Mic className="h-4 w-4" />
-            )}
-          </button>
-
-          <button
-            onClick={toggleDeafen}
-            className="p-1.5 hover:bg-bg-secondary rounded text-text-secondary hover:text-text-primary cursor-pointer"
-            title={selfState?.self_deaf ? "Undeafen Audio" : "Deafen Audio"}
-          >
-            <Headphones className={`h-4 w-4 ${selfState?.self_deaf ? "text-red-500" : ""}`} />
-          </button>
-
-          <button
-            onClick={() => setIsSettingsOpen(true)}
-            className="p-1.5 hover:bg-bg-secondary rounded text-text-secondary hover:text-text-primary cursor-pointer"
-            title="User Settings"
-          >
-            <Settings className="h-4 w-4" />
-          </button>
-        </div>
+            <X className="size-4" />
+          </IconButton>
+        )}
       </div>
 
-      {/* Device Settings Modal Panel */}
-      {isSettingsOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-md animate-in fade-in duration-200 p-4">
-          <div className="w-full max-w-sm bg-bg-secondary/95 border border-white/10 rounded-xl shadow-2xl p-6 relative select-none backdrop-blur-md animate-in zoom-in-95 duration-200">
-            <button
-              onClick={() => setIsSettingsOpen(false)}
-              className="absolute top-4 right-4 p-1 hover:bg-white/10 rounded-md text-text-secondary hover:text-text-primary transition-all duration-200 cursor-pointer"
-            >
-              <X className="h-4 w-4" />
-            </button>
-            <h3 className="font-bold text-base text-text-primary mb-4 flex items-center gap-2">
-              <Settings className="h-5 w-5 text-indigo-400 animate-spin-slow" />
-              <span>Voice & Video Settings</span>
-            </h3>
-
-            <div className="space-y-4 border-t border-white/10 pt-4">
-              {/* Camera select */}
-              <div className="space-y-1.5">
-                <label className="text-[10px] font-bold text-text-secondary uppercase tracking-wider flex items-center gap-1.5">
-                  <Video className="h-3.5 w-3.5 text-indigo-400" />
-                  <span>Video Camera</span>
-                </label>
-                <select
-                  value={selectedCam}
-                  onChange={(e) => handleCamChange(e.target.value)}
-                  className="w-full bg-bg-tertiary border border-border-custom hover:border-indigo-500/50 rounded-md px-3 py-2 text-xs text-text-primary focus:outline-none focus:ring-1 focus:ring-indigo-500/30 focus:border-indigo-500 transition-colors shadow-inner cursor-pointer"
-                >
-                  <option value="">Default Camera</option>
-                  {videoInputs.map((d) => (
-                    <option key={d.deviceId} value={d.deviceId}>
-                      {d.label || `Camera ${d.deviceId.substring(0, 5)}`}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Microphone select */}
-              <div className="space-y-1.5">
-                <label className="text-[10px] font-bold text-text-secondary uppercase tracking-wider flex items-center gap-1.5">
-                  <Mic className="h-3.5 w-3.5 text-indigo-400" />
-                  <span>Microphone Input</span>
-                </label>
-                <select
-                  value={selectedMic}
-                  onChange={(e) => handleMicChange(e.target.value)}
-                  className="w-full bg-bg-tertiary border border-border-custom hover:border-indigo-500/50 rounded-md px-3 py-2 text-xs text-text-primary focus:outline-none focus:ring-1 focus:ring-indigo-500/30 focus:border-indigo-500 transition-colors shadow-inner cursor-pointer"
-                >
-                  <option value="">Default Microphone</option>
-                  {audioInputs.map((d) => (
-                    <option key={d.deviceId} value={d.deviceId}>
-                      {d.label || `Mic ${d.deviceId.substring(0, 5)}`}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Speaker select */}
-              <div className="space-y-1.5">
-                <label className="text-[10px] font-bold text-text-secondary uppercase tracking-wider flex items-center gap-1.5">
-                  <Volume2 className="h-3.5 w-3.5 text-indigo-400" />
-                  <span>Audio Output (Speaker)</span>
-                </label>
-                <select
-                  value={selectedSpk}
-                  onChange={(e) => handleSpkChange(e.target.value)}
-                  className="w-full bg-bg-tertiary border border-border-custom hover:border-indigo-500/50 rounded-md px-3 py-2 text-xs text-text-primary focus:outline-none focus:ring-1 focus:ring-indigo-500/30 focus:border-indigo-500 transition-colors shadow-inner cursor-pointer"
-                >
-                  <option value="">Default Speaker</option>
-                  {audioOutputs.map((d) => (
-                    <option key={d.deviceId} value={d.deviceId}>
-                      {d.label || `Speaker ${d.deviceId.substring(0, 5)}`}
-                    </option>
-                  ))}
-                </select>
-              </div>
+      <nav
+        className="min-h-0 flex-1 overflow-y-auto px-2.5 pt-1 pb-4 space-y-4"
+        aria-label="Conversations"
+      >
+        {guild ? (
+          channelsLoading ? (
+            <div role="status" className="space-y-3 px-2 py-4">
+              {[1, 2, 3, 4].map((item) => (
+                <div key={item} className="h-8 rounded-lg animate-pulse bg-surface-hover" />
+              ))}
+              <span className="sr-only">Loading channels</span>
             </div>
+          ) : channelsError ? (
+            <EmptyState
+              icon={Hash}
+              title="Channels unavailable"
+              description="Try again in a moment."
+            />
+          ) : available.length === 0 ? (
+            <EmptyState
+              icon={Hash}
+              title="No channels yet"
+              description={
+                createChannel
+                  ? "Create your first channel to start a conversation."
+                  : "Channels will appear when you have access."
+              }
+            >
+              {createChannel && (
+                <Button variant="primary" compact onClick={createChannel}>
+                  Create channel
+                </Button>
+              )}
+            </EmptyState>
+          ) : (
+            <>
+              {visible.filter((channel) => channel.type === 0 && !channel.parent_channel_id)
+                .length > 0 && (
+                <NavigationSection title="Text channels" onAdd={createChannel}>
+                  {renderChannels(
+                    visible.filter((channel) => channel.type === 0 && !channel.parent_channel_id),
+                  )}
+                </NavigationSection>
+              )}
+              {visible.filter((channel) => channel.type === 1 && !channel.parent_channel_id)
+                .length > 0 && (
+                <NavigationSection title="Voice channels" onAdd={createChannel}>
+                  {renderChannels(
+                    visible.filter((channel) => channel.type === 1 && !channel.parent_channel_id),
+                  )}
+                </NavigationSection>
+              )}
+              {channels
+                .filter((channel) => channel.type === 2)
+                .map((category) => {
+                  const items = visible.filter(
+                    (channel) => channel.parent_channel_id === category.id,
+                  );
+                  if (search && !items.length) return null;
+                  return (
+                    <NavigationSection
+                      key={category.id}
+                      title={category.name}
+                      collapsed={!search && !!collapsedCategories[category.id]}
+                      onToggle={() =>
+                        setCollapsedCategories((current) => ({
+                          ...current,
+                          [category.id]: !current[category.id],
+                        }))
+                      }
+                      onAdd={createChannel}
+                    >
+                      {items.length ? (
+                        renderChannels(items)
+                      ) : (
+                        <p className="px-3 py-2 text-xs text-text-muted">No channels</p>
+                      )}
+                    </NavigationSection>
+                  );
+                })}
+              {search && !visible.length && (
+                <p className="px-3 py-6 text-center text-sm text-text-muted">
+                  No matching channels
+                </p>
+              )}
+            </>
+          )
+        ) : (
+          <>
+            {!search && (
+              <button
+                type="button"
+                className="ui-nav-row"
+                aria-current={!activeChannelId ? "page" : undefined}
+                onClick={() => select(null)}
+              >
+                <MessageCircle className="size-[18px] text-text-muted" /> Overview
+              </button>
+            )}
+            <NavigationSection
+              title="Direct messages"
+              onAdd={() => useUIStore.getState().setShowCreateDM(true)}
+            >
+              {dmsLoading ? (
+                <p className="p-3 text-xs text-text-muted">Loading conversations…</p>
+              ) : (
+                directMessages.map(({ recipient, channel_id }) => (
+                  <button
+                    key={channel_id}
+                    type="button"
+                    className="ui-nav-row py-1.5 text-left"
+                    aria-current={activeChannelId === channel_id ? "page" : undefined}
+                    onClick={() => select(channel_id)}
+                  >
+                    <Avatar
+                      id={recipient.id}
+                      name={recipient.display_name || recipient.username}
+                      mediaKey={recipient.avatar_key}
+                      status={statuses[recipient.id] === "online" ? "online" : undefined}
+                      className="size-8"
+                    />
+                    <span className="min-w-0 flex-1 truncate">
+                      {recipient.display_name || recipient.username}
+                    </span>
+                  </button>
+                ))
+              )}
+              {!dmsLoading && !directMessages.length && (
+                <p className="px-3 py-4 text-xs leading-relaxed text-text-muted">
+                  {search
+                    ? "No matching conversations"
+                    : "Start a direct message to connect with someone."}
+                </p>
+              )}
+            </NavigationSection>
+          </>
+        )}
+      </nav>
+
+      {activeVoiceChannelId && <VoiceConnection />}
+      <footer className="flex min-h-16 shrink-0 items-center gap-2 border-t border-border-custom px-3">
+        <button
+          type="button"
+          onClick={() => useUIStore.getState().setShowSettings(true)}
+          className="flex min-w-0 flex-1 items-center gap-2 rounded-lg p-1 text-left hover:bg-surface-hover"
+          aria-label="Account settings"
+        >
+          <Avatar
+            id={user?.id || "account"}
+            name={user?.display_name || user?.username || "Account"}
+            mediaKey={user?.avatar_key}
+            status="online"
+            className="size-9"
+          />
+          <div className="min-w-0 flex-1">
+            <p className="truncate font-medium text-text-primary">
+              {user?.display_name || user?.username || "Your account"}
+            </p>
+            <p className="truncate text-xs text-text-muted">Online</p>
           </div>
-        </div>
-      )}
-    </div>
+        </button>
+        <VoiceDeviceSettings />
+      </footer>
+    </aside>
   );
 }

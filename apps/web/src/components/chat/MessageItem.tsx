@@ -1,11 +1,10 @@
-/* eslint-disable @next/next/no-img-element */
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
 import { useAuthStore } from "../../store/auth-store";
 import { Message } from "../../types";
 import { formatTimestamp } from "../../lib/utils";
-import { getMediaUrl } from "../../lib/media";
+import Avatar from "../ui/Avatar";
 import { normalizeError } from "../../lib/api";
 import { useUIStore } from "../../store/ui-store";
 import { useMessageRegistry } from "../../store/message-registry";
@@ -26,6 +25,7 @@ interface MessageItemProps {
   onRemoveReaction: (messageId: string, emoji: string) => Promise<void>;
   canManageMessages?: boolean;
   canAddReactions?: boolean;
+  grouped?: boolean;
 }
 
 export default React.memo(function MessageItem({
@@ -37,6 +37,7 @@ export default React.memo(function MessageItem({
   onRemoveReaction,
   canManageMessages = false,
   canAddReactions = true,
+  grouped = false,
 }: MessageItemProps) {
   const { user } = useAuthStore();
   const [isEditing, setIsEditing] = useState(false);
@@ -54,9 +55,7 @@ export default React.memo(function MessageItem({
   }, [msg.id, register, unregister]);
 
   const isAuthor = msg.author.id === user?.id || msg.author_id === user?.id;
-  const initials = msg.author.username
-    ? msg.author.username.substring(0, 1).toUpperCase()
-    : `M${msg.author_id.substring(0, 1).toUpperCase()}`;
+  const name = msg.author.display_name || msg.author.username || "Unknown member";
   const timestamp = formatTimestamp(msg.created_at);
   const isHighlighted = highlightedMessageId === msg.id;
 
@@ -72,43 +71,69 @@ export default React.memo(function MessageItem({
   return (
     <div
       ref={itemRef}
-      className={`flex gap-msg-gap group hover:bg-bg-secondary/40 -mx-4 px-4 py-msg-pad rounded-lg transition-colors duration-75 relative ${
-        isHighlighted ? "animate-message-highlight" : ""
-      }`}
+      data-grouped={grouped}
+      className={`message-row flex gap-3 group hover:bg-surface-hover -mx-2 px-2 rounded-lg transition-colors relative pointer-coarse:pr-10 ${isHighlighted ? "animate-message-highlight" : ""}`}
     >
-      {/* Avatar */}
-      <UserProfilePopover userId={msg.author_id} side="right" align="start">
-        <button className="shrink-0 h-10 w-10 rounded-full bg-indigo-500 flex items-center justify-center font-bold text-white text-sm select-none mt-0.5 overflow-hidden hover:opacity-80 transition-opacity focus:outline-none">
-          {msg.author?.avatar_key ? (
-            <img
-              src={getMediaUrl(msg.author.avatar_key)}
-              alt={msg.author.username}
-              className="w-full h-full object-cover"
-            />
-          ) : (
-            initials
-          )}
-        </button>
-      </UserProfilePopover>
+      {grouped ? (
+        <div className="flex w-10 shrink-0 items-start justify-center pt-1 text-xxs tabular-nums text-text-muted">
+          <time
+            aria-hidden="true"
+            title={timestamp}
+            dateTime={msg.created_at}
+            className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+          >
+            {new Date(msg.created_at).toLocaleTimeString([], {
+              hour: "2-digit",
+              minute: "2-digit",
+              hourCycle: "h23",
+            })}
+          </time>
+        </div>
+      ) : (
+        <UserProfilePopover userId={msg.author_id} side="right" align="start">
+          <button
+            type="button"
+            className="shrink-0 self-start rounded-full"
+            aria-label={`View ${name}'s profile`}
+          >
+            <Avatar id={msg.author_id} name={name} mediaKey={msg.author?.avatar_key} />
+          </button>
+        </UserProfilePopover>
+      )}
 
       {/* Message Details */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Reply Preview */}
         {msg.reply_preview && <MessageReplyPreview replyPreview={msg.reply_preview} />}
 
-        <div className="flex items-baseline gap-2">
-          <UserProfilePopover userId={msg.author_id} side="right" align="start">
-            <button className="font-semibold text-text-primary hover:underline cursor-pointer text-sm focus:outline-none">
-              {msg.author.display_name ||
-                msg.author.username ||
-                `Member ID:${msg.author_id.substring(0, 5)}`}
-            </button>
-          </UserProfilePopover>
-          <span className="text-[10px] text-text-muted font-medium">{timestamp}</span>
-          {msg.edited_at && !msg.deleted && (
-            <span className="text-[9px] text-text-muted select-none font-medium">(edited)</span>
-          )}
-        </div>
+        {!grouped && (
+          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 leading-5">
+            <UserProfilePopover userId={msg.author_id} side="right" align="start">
+              <button
+                type="button"
+                className="max-w-full truncate text-sm font-semibold text-text-primary hover:underline"
+                title={name}
+              >
+                {name}
+              </button>
+            </UserProfilePopover>
+            <time
+              dateTime={msg.created_at}
+              title={new Date(msg.created_at).toLocaleString()}
+              className="text-xs text-text-muted tabular-nums"
+            >
+              {timestamp}
+            </time>
+            {msg.edited_at && !msg.deleted && (
+              <span className="text-xxs text-text-muted">(edited)</span>
+            )}
+          </div>
+        )}
+        {grouped && (
+          <span className="sr-only">
+            {name} at {timestamp}
+          </span>
+        )}
 
         {/* Dynamic Body: Edit Form vs Rendered Content */}
         {isEditing ? (
@@ -118,7 +143,7 @@ export default React.memo(function MessageItem({
             onCancel={() => setIsEditing(false)}
           />
         ) : (
-          <MessageContent msg={msg} />
+          <MessageContent msg={msg} grouped={grouped} />
         )}
 
         {/* Reactions List */}

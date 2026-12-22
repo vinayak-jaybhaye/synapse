@@ -128,29 +128,29 @@ function PlatformIcon({ platform, className }: { platform?: string; className?: 
 function StatusPill({ status, isCurrent }: { status: string; isCurrent?: boolean }) {
   if (isCurrent) {
     return (
-      <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded font-semibold bg-indigo-500/10 text-indigo-400 border border-indigo-500/25">
-        <span className="h-1.5 w-1.5 rounded-full bg-indigo-400 animate-pulse" />
+      <span className="inline-flex items-center gap-1 text-xs px-1.5 py-0.5 rounded font-semibold bg-accent/10 text-accent-text border border-accent-border/25">
+        <span className="h-1.5 w-1.5 rounded-full bg-accent animate-pulse" />
         This device
       </span>
     );
   }
   if (status === "ACTIVE") {
     return (
-      <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+      <span className="inline-flex items-center gap-1 text-xs px-1.5 py-0.5 rounded font-semibold bg-success/10 text-success border border-success/20">
         Active
       </span>
     );
   }
   if (status === "EXPIRED") {
     return (
-      <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded font-semibold bg-amber-500/10 text-amber-400 border border-amber-500/20">
+      <span className="inline-flex items-center gap-1 text-xs px-1.5 py-0.5 rounded font-semibold bg-warning/10 text-warning border border-warning/20">
         Expired
       </span>
     );
   }
   // REVOKED
   return (
-    <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded font-semibold bg-bg-tertiary text-text-muted border border-border-custom">
+    <span className="inline-flex items-center gap-1 text-xs px-1.5 py-0.5 rounded font-semibold bg-bg-tertiary text-text-muted border border-border-custom">
       Revoked
     </span>
   );
@@ -223,14 +223,14 @@ export default function DevicesSessionsTab() {
   if (error) {
     return (
       <div className="flex items-start gap-2.5 p-3 rounded bg-bg-secondary border border-border-custom text-xs">
-        <ShieldAlert className="h-4 w-4 text-red-400 shrink-0 mt-0.5" />
+        <ShieldAlert className="h-4 w-4 text-destructive shrink-0 mt-0.5" />
         <div className="flex-1">
           <p className="font-semibold text-text-primary">Failed to load</p>
-          <p className="text-text-muted mt-0.5">{error}</p>
+          <p className="text-text-muted mt-1.5">{error}</p>
         </div>
         <button
           onClick={fetchData}
-          className="shrink-0 px-2.5 py-1 rounded bg-bg-tertiary border border-border-custom hover:border-indigo-500 text-text-secondary hover:text-text-primary text-xs transition-colors cursor-pointer"
+          className="shrink-0 px-2.5 py-1 rounded bg-bg-tertiary border border-border-custom hover:border-accent-border text-text-secondary hover:text-text-primary text-xs transition-colors cursor-pointer"
         >
           Retry
         </button>
@@ -245,11 +245,11 @@ export default function DevicesSessionsTab() {
   return (
     <div className="space-y-6 pb-4">
       {/* Section header — matches ProfileTab pattern */}
-      <div className="border-b border-border-custom pb-3">
+      <div className="border-b border-border-custom pb-5">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-1.5">
             <Shield className="h-4 w-4 text-text-secondary" />
-            <h3 className="text-sm font-semibold text-text-primary">Devices &amp; Sessions</h3>
+            <h3 className="ui-heading">Devices &amp; Sessions</h3>
           </div>
           <button
             onClick={fetchData}
@@ -259,7 +259,7 @@ export default function DevicesSessionsTab() {
             <RefreshCw className="h-3.5 w-3.5" />
           </button>
         </div>
-        <p className="text-[11px] text-text-muted mt-0.5">
+        <p className="text-xs text-text-muted mt-1.5">
           {activeSessions} active session{activeSessions !== 1 ? "s" : ""} across {activeDevices}{" "}
           device{activeDevices !== 1 ? "s" : ""}. Timestamps shown in your local timezone.
         </p>
@@ -288,7 +288,7 @@ export default function DevicesSessionsTab() {
                   isRevoked
                     ? "border-border-custom opacity-60"
                     : hasCurrentSession
-                      ? "border-indigo-500/40"
+                      ? "border-accent-border/40"
                       : "border-border-custom"
                 }`}
               >
@@ -299,7 +299,7 @@ export default function DevicesSessionsTab() {
                     <div
                       className={`shrink-0 h-7 w-7 rounded flex items-center justify-center ${
                         hasCurrentSession && !isRevoked
-                          ? "bg-indigo-500/10 text-indigo-400"
+                          ? "bg-accent/10 text-accent-text"
                           : "bg-bg-tertiary text-text-muted"
                       }`}
                     >
@@ -313,30 +313,30 @@ export default function DevicesSessionsTab() {
                           {device.device_name}
                         </span>
                         {isRevoked && (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded font-semibold bg-bg-tertiary text-text-muted border border-border-custom">
+                          <span className="text-xs px-1.5 py-0.5 rounded font-semibold bg-bg-tertiary text-text-muted border border-border-custom">
                             Revoked
                           </span>
                         )}
                         {!isRevoked && hasCurrentSession && (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded font-semibold bg-indigo-500/10 text-indigo-400 border border-indigo-500/25 inline-flex items-center gap-1">
-                            <span className="h-1.5 w-1.5 rounded-full bg-indigo-400 animate-pulse" />
+                          <span className="text-xs px-1.5 py-0.5 rounded font-semibold bg-accent/10 text-accent-text border border-accent-border/25 inline-flex items-center gap-1">
+                            <span className="h-1.5 w-1.5 rounded-full bg-accent animate-pulse" />
                             Current device
                           </span>
                         )}
                       </div>
                       <div className="flex items-center gap-3 mt-0.5 flex-wrap">
-                        <span className="text-[10px] text-text-muted capitalize">
+                        <span className="text-xs text-text-muted capitalize">
                           {device.platform || "Unknown platform"}
                         </span>
                         <span
-                          className="text-[10px] text-text-muted flex items-center gap-0.5"
+                          className="text-xs text-text-muted flex items-center gap-0.5"
                           title={formatFull(device.last_seen_at)}
                         >
                           <Clock className="h-3 w-3 shrink-0" />
                           Active {formatRelative(device.last_seen_at)}
                         </span>
                         <span
-                          className="text-[10px] text-text-muted"
+                          className="text-xs text-text-muted"
                           title={formatFull(device.first_seen_at)}
                         >
                           Added {formatRelative(device.first_seen_at)}
@@ -351,7 +351,7 @@ export default function DevicesSessionsTab() {
                       id={`revoke-device-${device.id}`}
                       onClick={() => handleRevokeDevice(device.id)}
                       disabled={revoking[device.id]}
-                      className="shrink-0 flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs font-medium bg-bg-tertiary border border-border-custom text-red-400 hover:bg-red-500/10 hover:border-red-500/30 disabled:opacity-50 transition-colors cursor-pointer"
+                      className="shrink-0 flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs font-medium bg-bg-tertiary border border-border-custom text-destructive hover:bg-destructive/10 hover:border-destructive/30 disabled:opacity-50 transition-colors cursor-pointer"
                       title="Revoke device and all its sessions"
                     >
                       {revoking[device.id] ? (
@@ -368,7 +368,7 @@ export default function DevicesSessionsTab() {
                 {deviceSessions.length > 0 && (
                   <div className="border-t border-border-custom">
                     <div className="px-3 pt-2 pb-1">
-                      <span className="text-[10px] font-bold text-text-muted uppercase tracking-wider">
+                      <span className="text-xs font-medium text-text-muted">
                         Sessions ({deviceSessions.length})
                       </span>
                     </div>
@@ -382,7 +382,7 @@ export default function DevicesSessionsTab() {
                           <div
                             key={session.id || si}
                             className={`flex items-center justify-between px-3 py-2 gap-3 ${
-                              isCurrent ? "bg-indigo-500/[0.04]" : ""
+                              isCurrent ? "bg-accent/[0.04]" : ""
                             }`}
                           >
                             {/* Session info */}
@@ -391,7 +391,7 @@ export default function DevicesSessionsTab() {
                               <div className="shrink-0 mt-1.5">
                                 <span
                                   className={`h-1.5 w-1.5 rounded-full inline-block ${
-                                    isActive ? "bg-emerald-400" : "bg-zinc-600"
+                                    isActive ? "bg-success" : "bg-bg-tertiary"
                                   }`}
                                 />
                               </div>
@@ -399,7 +399,7 @@ export default function DevicesSessionsTab() {
                               <div className="min-w-0">
                                 {/* IP + status pill */}
                                 <div className="flex items-center gap-2 flex-wrap">
-                                  <span className="text-[11px] font-mono text-text-primary flex items-center gap-1">
+                                  <span className="text-xs font-mono text-text-primary flex items-center gap-1">
                                     <MapPin className="h-3 w-3 text-text-muted shrink-0" />
                                     {session.ip_address || "Unknown IP"}
                                   </span>
@@ -409,7 +409,7 @@ export default function DevicesSessionsTab() {
                                 {/* Timestamps */}
                                 <div className="flex items-center gap-2 mt-0.5 flex-wrap">
                                   <span
-                                    className="text-[10px] text-text-muted"
+                                    className="text-xs text-text-muted"
                                     title={formatFull(session.created_at)}
                                   >
                                     Signed in {formatRelative(session.created_at)}
@@ -418,14 +418,14 @@ export default function DevicesSessionsTab() {
                                     <>
                                       <span className="text-border-custom">·</span>
                                       <span
-                                        className="text-[10px] text-text-muted"
+                                        className="text-xs text-text-muted"
                                         title={formatFull(session.last_used_at)}
                                       >
                                         Used {formatRelative(session.last_used_at)}
                                       </span>
                                       <span className="text-border-custom">·</span>
                                       <span
-                                        className="text-[10px] text-text-muted"
+                                        className="text-xs text-text-muted"
                                         title={formatFull(session.expires_at)}
                                       >
                                         Expires {formatRelative(session.expires_at)}
@@ -436,7 +436,7 @@ export default function DevicesSessionsTab() {
                                     <>
                                       <span className="text-border-custom">·</span>
                                       <span
-                                        className="text-[10px] text-amber-500/70"
+                                        className="text-xs text-warning/70"
                                         title={formatFull(session.expires_at)}
                                       >
                                         Expired {formatRelative(session.expires_at)}
@@ -447,7 +447,7 @@ export default function DevicesSessionsTab() {
                                     <>
                                       <span className="text-border-custom">·</span>
                                       <span
-                                        className="text-[10px] text-text-muted"
+                                        className="text-xs text-text-muted"
                                         title={formatFull(session.revoked_at)}
                                       >
                                         Revoked {formatRelative(session.revoked_at)}
@@ -464,9 +464,9 @@ export default function DevicesSessionsTab() {
                                 id={`revoke-session-${session.id}`}
                                 onClick={() => handleRevokeSession(session.id)}
                                 disabled={revoking[session.id]}
-                                className={`shrink-0 flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-medium border transition-colors cursor-pointer disabled:opacity-50 ${
+                                className={`shrink-0 flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium border transition-colors cursor-pointer disabled:opacity-50 ${
                                   isCurrent
-                                    ? "border-red-500/30 text-red-400 hover:bg-red-500/10"
+                                    ? "border-destructive/30 text-destructive hover:bg-destructive/10"
                                     : "border-border-custom text-text-secondary hover:text-text-primary hover:bg-bg-tertiary"
                                 }`}
                                 title={isCurrent ? "Log out" : "Revoke session"}

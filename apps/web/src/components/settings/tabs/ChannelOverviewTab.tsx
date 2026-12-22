@@ -1,13 +1,13 @@
 "use client";
 
-import React, { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { channelsKeys } from "../../../services/query/useChannels";
 import { useGuildPermissions } from "../../../hooks/usePermissions";
 import { useGuildStore } from "../../../store/guild-store";
 import { useGuilds } from "../../../services/query/useGuilds";
 import { channelsApi } from "../../../services/api/channels";
 import { useSettingsForm } from "../../../hooks/useSettingsForm";
-import { normalizeError } from "../../../lib/api";
-import { useUIStore } from "../../../store/ui-store";
+
 import UnsavedChangesBar from "../UnsavedChangesBar";
 import { Channel } from "../../../types";
 
@@ -16,7 +16,7 @@ interface ChannelOverviewTabProps {
 }
 
 export default function ChannelOverviewTab({ activeChannel }: ChannelOverviewTabProps) {
-  const [isSaving, setIsSaving] = useState(false);
+  const queryClient = useQueryClient();
   const { activeGuildId } = useGuildStore();
   const { guilds } = useGuilds();
 
@@ -29,26 +29,29 @@ export default function ChannelOverviewTab({ activeChannel }: ChannelOverviewTab
   });
 
   const handleSave = async () => {
-    setIsSaving(true);
-    try {
-      const payload: Record<string, unknown> = {};
-      if (data.name !== activeChannel.name) payload.name = data.name;
-      if (data.topic !== activeChannel.topic) payload.topic = data.topic;
-
-      await channelsApi.updateChannel(activeChannel.id, payload);
-      reset();
-    } catch (err: unknown) {
-      useUIStore.getState().showToast(normalizeError(err).message, "error");
-    } finally {
-      setIsSaving(false);
+    const updated = await channelsApi.updateChannel(activeChannel.id, {
+      name: data.name !== activeChannel.name ? data.name : undefined,
+      topic: data.topic !== (activeChannel.topic ?? "") ? data.topic : undefined,
+    });
+    if (activeGuildId) {
+      const queryKey = channelsKeys.list(activeGuildId);
+      queryClient.setQueryData<Channel[]>(queryKey, (channels) =>
+        channels?.map((channel) =>
+          channel.id === activeChannel.id
+            ? { ...channel, ...updated, topic: updated.topic }
+            : channel,
+        ),
+      );
+      void queryClient.invalidateQueries({ queryKey });
     }
+    reset();
   };
 
   return (
     <div className="space-y-5 pb-20 overflow-y-auto h-full pr-1">
-      <div className="border-b border-border-custom pb-3">
-        <h3 className="text-sm font-semibold text-text-primary">Overview</h3>
-        <p className="text-[11px] text-text-muted mt-0.5 font-normal">
+      <div className="border-b border-border-custom pb-5">
+        <h3 className="ui-heading">Overview</h3>
+        <p className="text-xs text-text-muted mt-1.5 font-normal">
           Manage general configurations and topic settings.
         </p>
       </div>
@@ -56,19 +59,17 @@ export default function ChannelOverviewTab({ activeChannel }: ChannelOverviewTab
       <div className="space-y-4">
         {/* Name */}
         <div
-          className="relative bg-bg-secondary rounded p-3 space-y-1.5"
+          className="relative ui-card p-4 space-y-1.5"
           title={
             !canManageChannels ? "You need MANAGE_CHANNELS permission to change the name." : ""
           }
         >
-          <label className="block text-[10px] font-bold text-text-secondary uppercase tracking-wider">
-            Channel Name
-          </label>
+          <label className="block text-xs font-medium text-text-primary">Channel Name</label>
           <div className="relative">
             <span className="absolute left-2.5 top-1.5 text-xs text-text-muted select-none">#</span>
             <input
               type="text"
-              className="w-full bg-bg-tertiary border border-border-custom rounded pl-6 pr-2.5 py-1 text-xs text-text-primary focus:outline-none focus:border-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              className="ui-input pl-6 pr-2.5"
               value={data.name}
               onChange={(e) =>
                 handleChange("name", e.target.value.toLowerCase().replace(/\s+/g, "-"))
@@ -86,11 +87,9 @@ export default function ChannelOverviewTab({ activeChannel }: ChannelOverviewTab
             !canManageChannels ? "You need MANAGE_CHANNELS permission to change the topic." : ""
           }
         >
-          <label className="block text-[10px] font-bold text-text-secondary uppercase tracking-wider">
-            Channel Topic
-          </label>
+          <label className="block text-xs font-medium text-text-primary">Channel Topic</label>
           <textarea
-            className="w-full bg-bg-tertiary border border-border-custom rounded px-2.5 py-1.5 text-xs text-text-primary focus:outline-none focus:border-indigo-500 min-h-[80px] resize-y disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+            className="ui-input min-h-[80px] resize-y"
             value={data.topic}
             onChange={(e) => handleChange("topic", e.target.value)}
             placeholder="Let everyone know how to use this channel!"
@@ -100,7 +99,7 @@ export default function ChannelOverviewTab({ activeChannel }: ChannelOverviewTab
         </div>
       </div>
 
-      <UnsavedChangesBar show={isDirty} onSave={handleSave} onDiscard={reset} isSaving={isSaving} />
+      <UnsavedChangesBar show={isDirty} onSave={handleSave} onDiscard={reset} />
     </div>
   );
 }

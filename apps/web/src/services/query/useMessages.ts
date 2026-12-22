@@ -28,44 +28,6 @@ export function useMessages(channelId?: string) {
     enabled: !!channelId,
   });
 
-  const sendMessageMutation = useMutation({
-    mutationFn: ({
-      content,
-      attachmentUploadIds,
-      replyToMessageId,
-      mentions,
-    }: {
-      content: string;
-      attachmentUploadIds?: string[];
-      replyToMessageId?: string;
-      mentions?: string[];
-    }) =>
-      messagesApi.sendMessage(channelId!, content, attachmentUploadIds, replyToMessageId, mentions),
-    onSuccess: (newMsg) => {
-      queryClient.setQueryData(
-        messagesKeys.list(channelId || ""),
-        (old: InfiniteMessagesData | undefined) => {
-          if (!old?.pages) return old;
-          const exists = old.pages.some((page) => page.some((m) => m.id === newMsg.id));
-          if (exists) {
-            return {
-              ...old,
-              pages: old.pages.map((page) =>
-                page.map((m) => (m.id === newMsg.id ? { ...m, ...newMsg } : m)),
-              ),
-            };
-          }
-
-          const lastPage = old.pages[0] || [];
-          return {
-            ...old,
-            pages: [[newMsg, ...lastPage], ...old.pages.slice(1)],
-          };
-        },
-      );
-    },
-  });
-
   const editMessageMutation = useMutation({
     mutationFn: ({ messageId, content }: { messageId: string; content: string }) =>
       messagesApi.editMessage(channelId!, messageId, content),
@@ -128,10 +90,55 @@ export function useMessages(channelId?: string) {
     isLoading: messagesQuery.isLoading,
     isError: messagesQuery.isError,
     error: messagesQuery.error,
-    sendMessage: sendMessageMutation.mutateAsync,
     editMessage: editMessageMutation.mutateAsync,
     deleteMessage: deleteMessageMutation.mutateAsync,
     addReaction: addReactionMutation.mutateAsync,
     removeReaction: removeReactionMutation.mutateAsync,
   };
+}
+
+export function useSendMessage() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    meta: { inlineError: true },
+    networkMode: "always",
+    retry: false,
+    mutationFn: ({
+      channelId,
+      content,
+      attachmentUploadIds,
+      replyToMessageId,
+      mentions,
+    }: {
+      channelId: string;
+      content: string;
+      attachmentUploadIds?: string[];
+      replyToMessageId?: string;
+      mentions?: string[];
+    }) =>
+      messagesApi.sendMessage(channelId, content, attachmentUploadIds, replyToMessageId, mentions),
+    onSuccess: (newMsg, { channelId }) => {
+      queryClient.setQueryData(
+        messagesKeys.list(channelId),
+        (old: InfiniteMessagesData | undefined) => {
+          if (!old?.pages) return old;
+          const exists = old.pages.some((page) => page.some((m) => m.id === newMsg.id));
+          if (exists) {
+            return {
+              ...old,
+              pages: old.pages.map((page) =>
+                page.map((m) => (m.id === newMsg.id ? { ...m, ...newMsg } : m)),
+              ),
+            };
+          }
+
+          const lastPage = old.pages[0] || [];
+          return {
+            ...old,
+            pages: [[newMsg, ...lastPage], ...old.pages.slice(1)],
+          };
+        },
+      );
+    },
+  });
 }

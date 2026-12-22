@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Geist, Geist_Mono, Inter } from "next/font/google";
 import "./globals.css";
 import AuthInitializer from "../components/AuthInitializer";
 import Providers from "../components/shared/Providers";
@@ -17,16 +17,20 @@ const geistMono = Geist_Mono({
   display: "swap",
 });
 
+const inter = Inter({
+  variable: "--font-inter",
+  subsets: ["latin"],
+  display: "swap",
+});
+
 export const metadata: Metadata = {
   title: "Synapse — Real-Time Collaboration",
-  description:
-    "An open-source, ultra-fast real-time messaging and voice platform built for teams. Powered by Go, React, and WebSockets.",
+  description: "Real-time messaging, voice, and video for communities.",
   keywords: ["chat", "real-time", "voice", "collaboration", "open-source", "team communication"],
   authors: [{ name: "Synapse" }],
   openGraph: {
     title: "Synapse — Real-Time Collaboration",
-    description:
-      "An open-source, ultra-fast real-time messaging and voice platform built for teams.",
+    description: "Real-time messaging, voice, and video for communities.",
     type: "website",
     siteName: "Synapse",
   },
@@ -35,7 +39,7 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  themeColor: "#18181b",
+  themeColor: "#1a1b20",
 };
 
 export default function RootLayout({
@@ -46,7 +50,7 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} h-full`}
+      className={`${geistSans.variable} ${geistMono.variable} ${inter.variable} h-full`}
       suppressHydrationWarning
     >
       <body className="min-h-full flex flex-col bg-bg-primary text-text-primary antialiased">

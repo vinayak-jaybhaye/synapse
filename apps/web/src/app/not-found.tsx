@@ -1,26 +1,19 @@
 import Link from "next/link";
-import { Home } from "lucide-react";
+import { ArrowLeft, MapPinOff } from "lucide-react";
+import EmptyState from "../components/ui/EmptyState";
 
 export default function NotFound() {
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center gap-6 bg-zinc-950 p-8 text-center font-sans">
-      <div className="flex flex-col items-center gap-2">
-        <span className="text-7xl font-extrabold tracking-tight text-zinc-800">404</span>
-        <h1 className="text-xl font-bold text-white">Page not found</h1>
-        <p className="max-w-md text-sm leading-relaxed text-zinc-400">
-          The page you&apos;re looking for doesn&apos;t exist or has been moved.
-        </p>
-      </div>
-
-      <div className="flex gap-3">
-        <Link
-          href="/"
-          className="flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-indigo-500"
-        >
-          <Home className="h-4 w-4" />
-          Go Home
+    <main className="flex min-h-dvh items-center justify-center bg-bg-primary p-6">
+      <EmptyState
+        icon={MapPinOff}
+        title="Page not found"
+        description="The page you’re looking for may have moved or no longer exists."
+      >
+        <Link href="/" className="ui-button ui-button-primary">
+          <ArrowLeft className="size-4" /> Back to Synapse
         </Link>
-      </div>
-    </div>
+      </EmptyState>
+    </main>
   );
 }

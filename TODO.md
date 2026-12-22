@@ -22,6 +22,22 @@ Work through the phases in order of priority. Each phase has independently actio
 - [x] Reconcile active LiveKit access when channel permissions or membership change. Track issued credentials, enforce current authorization at self-hosted signaling, revoke Cloud credentials, and configure local signed webhooks.
 - [ ] Manual deployment follow-up: configure and verify the signed LiveKit Cloud webhook if the Cloud project is still in use. See the voice deployment instructions in `README.md`.
 
+## P1 — UI and UX redesign
+
+- [x] Define Synapse's visual identity and a consistent design system for typography, colors, spacing, icons and component states. See `docs/apps/web-ui.md`.
+- [x] Redesign the server sidebar, channel navigation, chat header, member list, composer and message presentation.
+- [x] Improve the landing page, authentication screens and empty server experience. Add actionable entry points for creating, joining and messaging.
+- [ ] Design guided onboarding for new accounts and communities.
+- [x] Create shared buttons, icon buttons, inputs, avatars, dialogs, confirmation dialogs, menus, notices, empty states and toasts.
+- [ ] Complete tooltip and screen-reader accessibility review across all interactive surfaces.
+- [ ] Add shareable URLs for servers, channels, conversations and messages, with browser navigation support.
+- [ ] Add a command palette and useful keyboard shortcuts.
+- [ ] Improve loading, empty, disconnected, permissions-denied and error states.
+- [x] Improve mobile workspace, navigation drawers, conversation and call layouts, settings, and popover sizing.
+- [ ] Verify remaining settings and moderation flows on small screens and touch devices.
+- [ ] Audit keyboard navigation, focus management, screen-reader labels, contrast and reduced-motion support.
+- [x] Redesign the voice and video call interface and floating call controls. Include shared connection and media-operation states, responsive call layout and device settings, and audio continuity while navigating.
+
 ## P1 — Real-time and data reliability
 
 - [ ] Define event delivery, ordering and retry guarantees for persistent and ephemeral events.
@@ -53,19 +69,6 @@ Work through the phases in order of priority. Each phase has independently actio
 - [ ] Add safe Markdown rendering, code blocks and syntax highlighting.
 - [ ] Virtualize long message lists and improve scroll anchoring while loading older history or receiving new messages.
 - [ ] Add threads and group DMs after the core messaging flow is reliable.
-
-## P1 — UI and UX redesign
-
-- [ ] Define Synapse's visual identity and a consistent design system for typography, colors, spacing, icons and component states.
-- [ ] Redesign the server sidebar, channel navigation, chat header, member list, composer and message presentation.
-- [ ] Improve the landing page, onboarding, authentication screens and empty server experience.
-- [ ] Create reusable accessible primitives for menus, dialogs, buttons, inputs, tooltips and toasts.
-- [ ] Add shareable URLs for servers, channels, conversations and messages, with browser navigation support.
-- [ ] Add a command palette and useful keyboard shortcuts.
-- [ ] Improve loading, empty, disconnected, permissions-denied and error states.
-- [ ] Improve mobile layouts, navigation drawers, touch targets and responsiveness.
-- [ ] Audit keyboard navigation, focus management, screen-reader labels, contrast and reduced-motion support.
-- [ ] Redesign the voice and video call interface and floating call controls.
 
 ## P2 — Product features
 

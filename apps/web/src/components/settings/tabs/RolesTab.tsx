@@ -1,11 +1,13 @@
 "use client";
 
+import ConfirmActionDialog, { type ConfirmAction } from "../../ui/ConfirmActionDialog";
 import React, { useState, useEffect, useCallback } from "react";
 import { useGuildStore } from "../../../store/guild-store";
 import { useRoles } from "../../../services/query/useRoles";
 import { ALL_PERMISSIONS, togglePermission as togglePermBit } from "../../../lib/permissions";
-import { normalizeError } from "../../../lib/api";
-import { useUIStore } from "../../../store/ui-store";
+import { useSettingsGuard } from "../SettingsGuard";
+import UnsavedChangesBar from "../UnsavedChangesBar";
+
 import { Role } from "../../../types";
 import { Plus, Trash2 } from "lucide-react";
 
@@ -25,17 +27,26 @@ export default function RolesTab() {
   const { activeGuildId } = useGuildStore();
   const { roles, createRole, updateRole, deleteRole } = useRoles(activeGuildId || undefined);
 
-  const [selectedRoleId, setSelectedRoleId] = useState<string | null>(null);
+  const { request } = useSettingsGuard();
+  const [selectedRole, setSelectedRole] = useState<Role | null>(null);
+  const selectedRoleId = selectedRole?.id;
   const [editRoleName, setEditRoleName] = useState("");
   const [editRoleColor, setEditRoleColor] = useState(0);
   const [editRoleHoisted, setEditRoleHoisted] = useState(false);
   const [editRolePerms, setEditRolePerms] = useState<bigint>(0n);
 
+  const dirty =
+    !!selectedRole &&
+    (selectedRole.name !== editRoleName ||
+      (selectedRole.color || 0) !== editRoleColor ||
+      !!selectedRole.is_hoisted !== editRoleHoisted ||
+      BigInt(selectedRole.permissions) !== editRolePerms);
+
   const selectRoleForEditing = useCallback((role: Role) => {
-    setSelectedRoleId(role.id);
+    setSelectedRole(role);
     setEditRoleName(role.name);
     setEditRoleColor(role.color || 0);
-    setEditRoleHoisted(role.is_hoisted || false);
+    setEditRoleHoisted(!!role.is_hoisted);
     setEditRolePerms(BigInt(role.permissions));
   }, []);
 
@@ -50,48 +61,45 @@ export default function RolesTab() {
 
   const handleCreateRole = async () => {
     if (!activeGuildId) return;
-    try {
-      const newRole = await createRole({
-        name: "New Role",
-        permissions: "0",
-        color: 0,
-        is_hoisted: false,
-      });
-      selectRoleForEditing(newRole);
-    } catch (err: unknown) {
-      useUIStore.getState().showToast(normalizeError(err).message, "error");
-    }
+    const newRole = await createRole({
+      name: "New Role",
+      permissions: "0",
+      color: 0,
+      is_hoisted: false,
+    });
+    selectRoleForEditing(newRole);
   };
 
   const handleSaveRole = async () => {
-    if (!activeGuildId || !selectedRoleId) return;
-    try {
-      await updateRole({
-        roleId: selectedRoleId,
-        updates: {
-          name: editRoleName,
-          color: editRoleColor,
-          is_hoisted: editRoleHoisted,
-          permissions: editRolePerms.toString(),
-        },
-      });
-      useUIStore.getState().showToast("Role saved successfully!", "success");
-    } catch (err: unknown) {
-      useUIStore.getState().showToast(normalizeError(err).message, "error");
-    }
+    if (!activeGuildId || !selectedRoleId) throw new Error("Role unavailable.");
+    const updated = await updateRole({
+      roleId: selectedRoleId,
+      updates: {
+        name: editRoleName,
+        color: editRoleColor,
+        is_hoisted: editRoleHoisted,
+        permissions: editRolePerms.toString(),
+      },
+    });
+    selectRoleForEditing(updated);
   };
 
-  const handleDeleteRole = async (roleId: string) => {
+  const [confirmAction, setConfirmAction] = React.useState<ConfirmAction | null>(null);
+  const handleDeleteRole = (roleId: string) => {
     if (!activeGuildId) return;
-    if (!confirm("Are you sure you want to delete this role?")) return;
-    try {
-      await deleteRole(roleId);
-      if (selectedRoleId === roleId) {
-        setSelectedRoleId(null);
-      }
-    } catch (err: unknown) {
-      useUIStore.getState().showToast(normalizeError(err).message, "error");
-    }
+    const role = roles.find((item) => item.id === roleId);
+    setConfirmAction({
+      title: `Delete ${role?.name || "role"}?`,
+      description:
+        dirty && selectedRoleId === roleId
+          ? "This will delete the role, its permissions and your unsaved edits."
+          : "This will remove the role and its assigned permissions.",
+      confirmLabel: "Delete role",
+      run: async () => {
+        await deleteRole(roleId);
+        if (selectedRoleId === roleId) setSelectedRole(null);
+      },
+    });
   };
 
   const togglePermission = (bit: bigint) => {
@@ -100,14 +108,14 @@ export default function RolesTab() {
 
   return (
     <div className="flex-1 flex flex-col gap-4 min-h-0">
-      <div className="flex items-center justify-between shrink-0 border-b border-border-custom pb-3">
+      <div className="flex items-center justify-between shrink-0 border-b border-border-custom pb-5">
         <div>
-          <h3 className="text-sm font-semibold text-text-primary">Roles Settings</h3>
-          <p className="text-[11px] text-text-muted mt-0.5">Manage server permissions.</p>
+          <h3 className="ui-heading">Roles</h3>
+          <p className="text-xs text-text-muted mt-1.5">Manage server permissions.</p>
         </div>
         <button
-          onClick={handleCreateRole}
-          className="bg-indigo-600 hover:bg-indigo-700 px-2.5 py-1.5 rounded text-xs text-white font-semibold flex items-center gap-1 cursor-pointer transition-colors"
+          onClick={() => request(handleCreateRole)}
+          className="ui-button ui-button-primary ui-button-compact"
         >
           <Plus className="h-3.5 w-3.5" />
           <span>Create Role</span>
@@ -116,54 +124,54 @@ export default function RolesTab() {
 
       <div className="flex-1 flex flex-col md:flex-row gap-4 min-h-0">
         {/* Roles Side list Panel */}
-        <div className="w-full md:w-44 bg-bg-secondary rounded p-1.5 overflow-x-auto md:overflow-y-auto no-scrollbar flex flex-row md:flex-col gap-1 shrink-0">
+        <div className="w-full md:w-44 rounded-xl border border-border-custom bg-bg-secondary p-2 overflow-x-auto md:overflow-y-auto no-scrollbar flex flex-row md:flex-col gap-1 shrink-0">
           {[...roles]
             .sort((a, b) => b.position - a.position)
             .map((r) => (
-              <button
+              <div
                 key={r.id}
-                onClick={() => selectRoleForEditing(r)}
-                className={`shrink-0 md:w-full flex items-center justify-between px-2 py-1.5 rounded text-xs font-medium text-left group transition-colors cursor-pointer border ${
-                  selectedRoleId === r.id
-                    ? "bg-bg-secondary border-border-custom text-text-primary"
-                    : "border-transparent text-text-secondary hover:bg-bg-secondary/40 hover:text-text-primary"
-                }`}
+                className={`flex min-w-0 items-center rounded-lg ${selectedRoleId === r.id ? "bg-surface-selected" : ""}`}
               >
-                <span className="truncate">{r.name}</span>
+                <button
+                  type="button"
+                  onClick={() => r.id !== selectedRoleId && request(() => selectRoleForEditing(r))}
+                  aria-current={selectedRoleId === r.id ? "page" : undefined}
+                  className="ui-nav-row min-w-0 flex-1 text-left"
+                >
+                  <span className="truncate">{r.name}</span>
+                </button>
                 {!r.is_default && (
-                  <Trash2
-                    className="h-3.5 w-3.5 text-text-muted hover:text-red-400 shrink-0 hidden group-hover:block ml-1"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleDeleteRole(r.id);
-                    }}
-                  />
+                  <button
+                    type="button"
+                    className="ui-icon-button size-8 text-destructive hover:text-destructive"
+                    title={`Delete ${r.name}`}
+                    aria-label={`Delete ${r.name}`}
+                    onClick={() => handleDeleteRole(r.id)}
+                  >
+                    <Trash2 className="size-4" />
+                  </button>
                 )}
-              </button>
+              </div>
             ))}
         </div>
 
         {/* Role configuration editing details */}
         {selectedRoleId ? (
-          <div className="flex-1 bg-bg-secondary rounded p-3 overflow-y-auto space-y-3.5">
+          <div className="flex-1 ui-card p-4 overflow-y-auto space-y-3.5">
             {/* Role name */}
             <div className="flex flex-col gap-1">
-              <label className="text-[10px] font-bold text-text-secondary uppercase tracking-wider">
-                Role Name
-              </label>
+              <label className="text-xs font-medium text-text-primary">Role Name</label>
               <input
                 type="text"
                 value={editRoleName}
                 onChange={(e) => setEditRoleName(e.target.value)}
-                className="bg-bg-tertiary border border-border-custom rounded px-2.5 py-1.5 text-text-primary text-xs focus:outline-none focus:border-indigo-500 w-full transition-colors"
+                className="ui-input"
               />
             </div>
 
             {/* Role Color Picker */}
             <div className="flex flex-col gap-1">
-              <label className="text-[10px] font-bold text-text-secondary uppercase tracking-wider">
-                Role Color
-              </label>
+              <label className="text-xs font-medium text-text-primary">Role Color</label>
               <div className="flex flex-wrap gap-1.5">
                 {PRESET_COLORS.map((c) => (
                   <button
@@ -171,12 +179,14 @@ export default function RolesTab() {
                     type="button"
                     onClick={() => setEditRoleColor(c.value)}
                     style={{ backgroundColor: c.hex }}
-                    className={`h-5 w-5 rounded border cursor-pointer relative transition-transform ${
+                    className={`size-7 rounded-md border cursor-pointer relative transition-transform ${
                       editRoleColor === c.value
-                        ? "border-text-primary ring-1 ring-indigo-500 scale-105"
+                        ? "border-text-primary ring-1 ring-accent-border scale-105"
                         : "border-border-custom/50 hover:scale-105"
                     }`}
                     title={c.label}
+                    aria-label={c.label}
+                    aria-pressed={editRoleColor === c.value}
                   />
                 ))}
               </div>
@@ -184,21 +194,20 @@ export default function RolesTab() {
 
             {/* Role Settings Checkboxes */}
             <div className="flex flex-col gap-1.5 pt-2">
-              <label className="text-[10px] font-bold text-text-secondary uppercase tracking-wider">
-                Display Settings
-              </label>
-              <div className="rounded border border-border-custom bg-bg-tertiary overflow-hidden">
+              <label className="text-xs font-medium text-text-primary">Display Settings</label>
+              <div className="rounded-lg border border-border-custom bg-bg-primary overflow-hidden">
                 <div className="flex items-center justify-between p-2.5 gap-4">
                   <div className="flex flex-col gap-0.5 min-w-0">
-                    <span className="text-xs font-semibold text-text-primary truncate">
+                    <span className="text-sm font-medium text-text-primary">
                       Display role members separately from online members
                     </span>
                   </div>
                   <input
                     type="checkbox"
+                    aria-label="Display role members separately"
                     checked={editRoleHoisted}
                     onChange={(e) => setEditRoleHoisted(e.target.checked)}
-                    className="h-3.5 w-3.5 rounded border-border-custom text-indigo-600 focus:ring-indigo-500 mt-0.5 shrink-0 cursor-pointer"
+                    className="size-4 rounded border-border-custom shrink-0 cursor-pointer"
                   />
                 </div>
               </div>
@@ -206,39 +215,27 @@ export default function RolesTab() {
 
             {/* Role Permissions Checkboxes */}
             <div className="flex flex-col gap-1.5">
-              <label className="text-[10px] font-bold text-text-secondary uppercase tracking-wider">
-                Role Permissions
-              </label>
-              <div className="rounded divide-y divide-border-custom bg-bg-tertiary overflow-hidden">
+              <label className="text-xs font-medium text-text-primary">Role Permissions</label>
+              <div className="rounded-lg border border-border-custom divide-y divide-border-custom bg-bg-primary overflow-hidden">
                 {ALL_PERMISSIONS.map((p) => {
                   const isEnabled = (editRolePerms & p.bit) === p.bit;
                   return (
-                    <div key={p.name} className="flex items-start justify-between p-2.5 gap-4">
+                    <div key={p.name} className="flex items-center justify-between px-3 py-3 gap-4">
                       <div className="flex flex-col gap-0.5 min-w-0">
-                        <span className="text-xs font-semibold text-text-primary truncate">
-                          {p.name}
-                        </span>
-                        <span className="text-[10px] text-text-muted leading-tight">{p.desc}</span>
+                        <span className="text-sm font-medium text-text-primary">{p.name}</span>
+                        <span className="text-xs text-text-muted leading-relaxed">{p.desc}</span>
                       </div>
                       <input
                         type="checkbox"
+                        aria-label={p.name}
                         checked={isEnabled}
                         onChange={() => togglePermission(p.bit)}
-                        className="h-3.5 w-3.5 rounded border-border-custom text-indigo-600 focus:ring-indigo-500 mt-0.5 shrink-0 cursor-pointer"
+                        className="size-4 rounded border-border-custom shrink-0 cursor-pointer"
                       />
                     </div>
                   );
                 })}
               </div>
-            </div>
-
-            <div className="pt-2 border-t border-border-custom">
-              <button
-                onClick={handleSaveRole}
-                className="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-4 py-1.5 rounded text-xs cursor-pointer transition-colors shadow-sm"
-              >
-                Save Role Changes
-              </button>
             </div>
           </div>
         ) : (
@@ -247,6 +244,14 @@ export default function RolesTab() {
           </div>
         )}
       </div>
+      <UnsavedChangesBar
+        show={dirty}
+        onSave={handleSaveRole}
+        onDiscard={() => selectedRole && selectRoleForEditing(selectedRole)}
+      />
+      {confirmAction && (
+        <ConfirmActionDialog action={confirmAction} onClose={() => setConfirmAction(null)} />
+      )}
     </div>
   );
 }

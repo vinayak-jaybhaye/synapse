@@ -24,7 +24,17 @@ export function getRoleColorHex(color?: number): string {
  * @param length - Number of characters (default: 2)
  */
 export function getInitials(name: string, length = 2): string {
-  return name.substring(0, length).toUpperCase();
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  return (
+    words.length > 1
+      ? words
+          .slice(0, length)
+          .map((word) => Array.from(word)[0])
+          .join("")
+      : Array.from(words[0] || "?")
+          .slice(0, length)
+          .join("")
+  ).toUpperCase();
 }
 
 /**

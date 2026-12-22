@@ -85,7 +85,7 @@ export default function InvitesTab() {
       <div className="flex items-center justify-between pb-4 border-b border-border-custom shrink-0">
         <div>
           <h2 className="text-lg font-bold text-text-primary flex items-center gap-2">
-            <Link2 className="h-5 w-5 text-indigo-400" />
+            <Link2 className="h-5 w-5 text-accent-text" />
             Active Invites
           </h2>
           <p className="text-xs text-text-secondary mt-0.5">
@@ -97,7 +97,7 @@ export default function InvitesTab() {
           {canCreateInstantInvite && (
             <button
               onClick={() => setShowCreateModal(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded text-xs font-semibold transition-colors cursor-pointer"
+              className="ui-button ui-button-primary ui-button-compact"
             >
               <Plus className="h-4 w-4" />
               <span>Create Invite</span>
@@ -117,11 +117,11 @@ export default function InvitesTab() {
       <div className="flex-1 overflow-y-auto pt-4 space-y-2.5 pr-1">
         {isLoading ? (
           <div className="flex flex-col gap-2 py-12 items-center justify-center text-text-muted">
-            <RefreshCw className="h-6 w-6 animate-spin text-indigo-400" />
+            <RefreshCw className="h-6 w-6 animate-spin text-accent-text" />
             <span className="text-xs">Loading active invites...</span>
           </div>
         ) : isError ? (
-          <div className="p-4 bg-rose-500/10 border border-rose-500/30 rounded text-xs text-rose-400 text-center">
+          <div className="p-4 bg-destructive/10 border border-destructive/30 rounded text-xs text-destructive text-center">
             Failed to load active invites.
           </div>
         ) : invites.length === 0 ? (
@@ -151,8 +151,8 @@ export default function InvitesTab() {
                   <div
                     className={`p-2 border rounded-md shrink-0 ${
                       isInvalid
-                        ? "bg-zinc-800/50 border-zinc-700/50 text-zinc-500"
-                        : "bg-indigo-500/10 border-indigo-500/20 text-indigo-400"
+                        ? "bg-bg-tertiary/50 border-border-custom/50 text-text-muted"
+                        : "bg-accent/10 border-accent-border/20 text-accent-text"
                     }`}
                   >
                     <Link2 className="h-4 w-4" />
@@ -167,12 +167,12 @@ export default function InvitesTab() {
                         {inv.code}
                       </span>
                       {isExpired && (
-                        <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-rose-500/15 text-rose-400 border border-rose-500/30">
+                        <span className="px-1.5 py-0.5 rounded text-xs font-semibold bg-destructive/15 text-destructive border border-destructive/30">
                           Expired
                         </span>
                       )}
                       {!isExpired && isMaxUsesReached && (
-                        <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-500/15 text-amber-400 border border-amber-500/30">
+                        <span className="px-1.5 py-0.5 rounded text-xs font-semibold bg-warning/15 text-warning border border-warning/30">
                           Limit Reached
                         </span>
                       )}
@@ -182,13 +182,13 @@ export default function InvitesTab() {
                         title="Copy Invite Link"
                       >
                         {copiedCode === inv.code ? (
-                          <Check className="h-3.5 w-3.5 text-emerald-400" />
+                          <Check className="h-3.5 w-3.5 text-success" />
                         ) : (
                           <Copy className="h-3.5 w-3.5" />
                         )}
                       </button>
                     </div>
-                    <div className="flex items-center gap-3 mt-1 text-[11px] text-text-muted">
+                    <div className="flex items-center gap-3 mt-1 text-xs text-text-muted">
                       <span>
                         Uses:{" "}
                         <strong className={isInvalid ? "text-text-muted" : "text-text-secondary"}>
@@ -209,7 +209,7 @@ export default function InvitesTab() {
                 <button
                   onClick={() => handleDelete(inv.code)}
                   disabled={deletingCode === inv.code || isDeleting}
-                  className="px-2.5 py-1.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 rounded text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0"
+                  className="px-2.5 py-1.5 bg-destructive/10 hover:bg-destructive/20 text-destructive border border-destructive/30 rounded text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                   <span>{deletingCode === inv.code ? "Revoking..." : "Revoke"}</span>
@@ -223,9 +223,9 @@ export default function InvitesTab() {
       {/* Create Invite Modal */}
       {showCreateModal && (
         <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
-          <div className="bg-bg-secondary border border-border-custom rounded-md p-5 w-full max-w-md shadow-xl space-y-4">
+          <div className="ui-card p-5 w-full max-w-md shadow-xl space-y-4">
             <h3 className="text-base font-bold text-text-primary flex items-center gap-2">
-              <Plus className="h-4 w-4 text-indigo-400" />
+              <Plus className="h-4 w-4 text-accent-text" />
               Create Invite Link
             </h3>
 
@@ -237,7 +237,7 @@ export default function InvitesTab() {
                 <select
                   value={duration}
                   onChange={(e) => setDuration(parseInt(e.target.value, 10))}
-                  className="w-full bg-bg-tertiary border border-border-custom rounded px-3 py-1.5 text-xs text-text-primary focus:outline-none focus:border-indigo-500 cursor-pointer"
+                  className="ui-input"
                 >
                   <option value={1800}>30 Minutes</option>
                   <option value={3600}>1 Hour</option>
@@ -256,7 +256,7 @@ export default function InvitesTab() {
                 <select
                   value={maxUses}
                   onChange={(e) => setMaxUses(parseInt(e.target.value, 10))}
-                  className="w-full bg-bg-tertiary border border-border-custom rounded px-3 py-1.5 text-xs text-text-primary focus:outline-none focus:border-indigo-500 cursor-pointer"
+                  className="ui-input"
                 >
                   <option value={0}>No Limit</option>
                   <option value={1}>1 Use</option>
@@ -279,7 +279,7 @@ export default function InvitesTab() {
               <button
                 onClick={handleCreate}
                 disabled={isCreating}
-                className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                className="ui-button ui-button-primary ui-button-compact"
               >
                 {isCreating ? "Creating..." : "Generate Link"}
               </button>

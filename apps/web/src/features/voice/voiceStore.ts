@@ -4,12 +4,25 @@ import { VoiceParticipant, VoiceState, VoiceStateEvent } from "./types";
 
 export type { VoiceParticipant, VoiceState, VoiceStateEvent };
 
+export type VoiceTransition = "joining" | "leaving" | null;
+export type VoiceControl = "microphone" | "deafen" | "camera" | "screen" | "device";
+
 interface VoiceStore {
   // ── Connection ──────────────────────────────────────────────────────────────
   activeGuildId: string | null;
   activeChannelId: string | null;
   room: Room | null;
   connectionState: ConnectionState;
+  transition: VoiceTransition;
+  joinFailure: {
+    channelId: string;
+    previous: { guildId: string; channelId: string } | null;
+    message: string;
+  } | null;
+  pendingControls: Partial<Record<VoiceControl, boolean>>;
+  setTransition(transition: VoiceTransition): void;
+  setControlPending(control: VoiceControl, pending: boolean): void;
+  endSession(): void;
 
   // ── Participants (keyed by user_id string) ──────────────────────────────────
   participants: Map<string, VoiceParticipant>;
@@ -18,9 +31,7 @@ interface VoiceStore {
   selfState: VoiceState | null;
 
   // ── Actions ─────────────────────────────────────────────────────────────────
-  setActive(guildId: string, channelId: string): void;
   clearActive(): void;
-  setRoom(room: Room | null): void;
   setConnectionState(state: ConnectionState): void;
   setSelfState(state: Partial<VoiceState> | null): void;
 
@@ -40,7 +51,7 @@ interface VoiceStore {
    * Update the speaking flag for a participant.
    * ONLY called from LiveKit's ActiveSpeakersChanged event — never from the gateway.
    */
-  setSpeaking(userId: string, speaking: boolean): void;
+  setActiveSpeakers(channelId: string, speakerIds: Set<string>): void;
 }
 
 export const useVoiceStore = create<VoiceStore>((set, get) => ({
@@ -48,11 +59,48 @@ export const useVoiceStore = create<VoiceStore>((set, get) => ({
   activeChannelId: null,
   room: null,
   connectionState: ConnectionState.Disconnected,
+  transition: null,
+  joinFailure: null,
+  pendingControls: {},
   participants: new Map(),
   selfState: null,
 
-  setActive(guildId, channelId) {
-    set({ activeGuildId: guildId, activeChannelId: channelId });
+  setTransition(transition) {
+    set({ transition });
+  },
+
+  setControlPending(control, pending) {
+    set((s) => ({ pendingControls: { ...s.pendingControls, [control]: pending } }));
+  },
+
+  endSession() {
+    const { participants, activeChannelId, room } = get();
+    const remaining = new Map(participants);
+    for (const [id, participant] of remaining) {
+      if (participant.channel_id !== activeChannelId) continue;
+      if (id === room?.localParticipant.identity) {
+        remaining.delete(id);
+      } else {
+        remaining.set(id, {
+          ...participant,
+          speaking: false,
+          audioTrack: undefined,
+          videoTrack: undefined,
+          screenShareTrack: undefined,
+          screenShareAudioTrack: undefined,
+        });
+      }
+    }
+    set({
+      activeGuildId: null,
+      activeChannelId: null,
+      room: null,
+      connectionState: ConnectionState.Disconnected,
+      transition: null,
+      pendingControls: {},
+      selfState: null,
+      participants: remaining,
+    });
   },
 
   clearActive() {
@@ -61,13 +109,12 @@ export const useVoiceStore = create<VoiceStore>((set, get) => ({
       activeChannelId: null,
       room: null,
       connectionState: ConnectionState.Disconnected,
+      transition: null,
+      pendingControls: {},
+      joinFailure: null,
       participants: new Map(),
       selfState: null,
     });
-  },
-
-  setRoom(room) {
-    set({ room });
   },
 
   setConnectionState(state) {
@@ -103,7 +150,20 @@ export const useVoiceStore = create<VoiceStore>((set, get) => ({
           username: userId,
           speaking: false,
         } as VoiceParticipant);
-      updated.set(userId, { ...existing, ...partial });
+      const moved = partial.channel_id !== undefined && partial.channel_id !== existing.channel_id;
+      updated.set(userId, {
+        ...existing,
+        ...(moved
+          ? {
+              speaking: false,
+              audioTrack: undefined,
+              videoTrack: undefined,
+              screenShareTrack: undefined,
+              screenShareAudioTrack: undefined,
+            }
+          : {}),
+        ...partial,
+      });
       return { participants: updated };
     });
   },
@@ -134,29 +194,44 @@ export const useVoiceStore = create<VoiceStore>((set, get) => ({
       return;
     }
 
-    // "join" or "update": merge backend state into participant map
+    // LiveKit has the current media flags for participants in our connected room.
+    // Gateway updates still carry server-enforced restrictions and presence.
+    const { participants, room, selfState } = get();
+    const existing = participants.get(userId);
+    const liveParticipant =
+      isActiveRoom &&
+      existing?.channel_id === state.channel_id &&
+      (room?.localParticipant.identity === userId || room?.remoteParticipants.has(userId));
+    const mediaState =
+      liveParticipant && existing
+        ? {
+            self_mute: existing.self_mute,
+            self_deaf: existing.self_deaf,
+            video: existing.video,
+            screen_share: existing.screen_share,
+          }
+        : {};
     get().setParticipant(userId, {
       ...state,
-      // Preserve existing LiveKit-sourced fields (speaking, tracks)
-      speaking: get().participants.get(userId)?.speaking ?? false,
+      ...mediaState,
+      speaking: existing?.channel_id === state.channel_id ? existing.speaking : false,
     });
-
-    // If it's our own state, sync selfState
-    const { selfState } = get();
     if (isActiveRoom && selfState?.user_id === userId) {
-      set({ selfState: state });
+      set({ selfState: { ...state, ...mediaState } });
     }
   },
 
-  setSpeaking(userId, speaking) {
-    // Only touches the `speaking` field — never overwrites backend state
+  setActiveSpeakers(channelId, speakerIds) {
     set((s) => {
-      const updated = new Map(s.participants);
-      const existing = updated.get(userId);
-      if (existing) {
-        updated.set(userId, { ...existing, speaking });
+      let updated: Map<string, VoiceParticipant> | undefined;
+      for (const [id, participant] of s.participants) {
+        if (participant.channel_id !== channelId) continue;
+        const speaking = speakerIds.has(id);
+        if (participant.speaking === speaking) continue;
+        updated ??= new Map(s.participants);
+        updated.set(id, { ...participant, speaking });
       }
-      return { participants: updated };
+      return updated ? { participants: updated } : s;
     });
   },
 }));

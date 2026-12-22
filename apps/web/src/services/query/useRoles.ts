@@ -17,6 +17,7 @@ export function useRoles(guildId?: string) {
   });
 
   const createRoleMutation = useMutation({
+    meta: { inlineError: true },
     mutationFn: ({
       name,
       permissions,
@@ -36,12 +37,15 @@ export function useRoles(guildId?: string) {
   });
 
   const updateRoleMutation = useMutation({
+    meta: { inlineError: true },
     mutationFn: ({ roleId, updates }: { roleId: string; updates: Partial<Role> }) =>
       rolesApi.updateRole(guildId!, roleId, updates),
-    onSuccess: () => {
-      queryClient.invalidateQueries({
-        queryKey: rolesKeys.list(guildId || ""),
-      });
+    onSuccess: (updated) => {
+      const queryKey = rolesKeys.list(guildId || "");
+      queryClient.setQueryData<Role[]>(queryKey, (roles) =>
+        roles?.map((role) => (role.id === updated.id ? updated : role)),
+      );
+      void queryClient.invalidateQueries({ queryKey });
     },
   });
 

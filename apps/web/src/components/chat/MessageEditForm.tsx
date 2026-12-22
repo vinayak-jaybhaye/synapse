@@ -1,5 +1,7 @@
 "use client";
 
+import { Button } from "../ui/Button";
+
 import React, { useState, useRef, useEffect, useCallback } from "react";
 
 interface MessageEditFormProps {
@@ -61,20 +63,23 @@ export default function MessageEditForm({
         onKeyDown={handleKeyDown}
         aria-label="Edit message"
         rows={1}
-        className="bg-bg-tertiary border border-border-custom rounded-xl px-3.5 py-2.5 text-text-primary text-sm leading-relaxed focus:outline-none focus:ring-1 focus:ring-indigo-500 focus-visible:outline-none w-full resize-none scrollbar-thin overflow-y-auto"
+        className="ui-input leading-relaxed resize-none scrollbar-thin overflow-y-auto"
       />
-      <div className="text-[10px] text-text-muted select-none">
-        escape to{" "}
-        <button onClick={onCancel} className="text-indigo-400 hover:underline cursor-pointer">
-          cancel
-        </button>{" "}
-        • enter to{" "}
-        <button
-          onClick={handleEditSubmit}
-          className="text-indigo-400 hover:underline cursor-pointer"
-        >
-          save
-        </button>
+      <div className="flex items-center justify-between flex-wrap gap-2">
+        <span className="text-xs text-text-muted">Enter to save · Esc to cancel</span>
+        <div className="flex items-center gap-1.5">
+          <Button variant="ghost" compact onClick={onCancel}>
+            Cancel
+          </Button>
+          <Button
+            variant="primary"
+            compact
+            onClick={handleEditSubmit}
+            disabled={!editContent.trim()}
+          >
+            Save
+          </Button>
+        </div>
       </div>
     </div>
   );

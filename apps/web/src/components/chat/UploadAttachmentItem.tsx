@@ -31,7 +31,7 @@ export default function UploadAttachmentItem({
       {/* Remove Button */}
       <button
         onClick={() => onRemove(upload.id)}
-        className="absolute top-2 right-2 p-1 bg-black/60 hover:bg-black text-white rounded-md z-10 opacity-0 group-hover:opacity-100 transition-opacity"
+        className="absolute top-2 right-2 p-1 bg-black/60 hover:bg-black text-white rounded-md z-10 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 transition-opacity"
         title="Remove attachment"
       >
         <X className="w-4 h-4" />
@@ -84,7 +84,7 @@ export default function UploadAttachmentItem({
           </div>
           <div className="h-1.5 w-full bg-black/50 rounded-full overflow-hidden">
             <div
-              className="h-full bg-indigo-500 rounded-full transition-all duration-300 ease-out"
+              className="h-full bg-accent rounded-full transition-all duration-300 ease-out"
               style={{ width: `${upload.progress}%` }}
             />
           </div>
@@ -93,19 +93,19 @@ export default function UploadAttachmentItem({
 
       {/* Failed State Overlay */}
       {upload.state === "FAILED" && (
-        <div className="absolute inset-0 bg-red-950/90 flex flex-col items-center justify-center p-4">
-          <AlertCircle className="w-8 h-8 text-red-500 mb-2 shrink-0" />
-          <span className="text-xs font-semibold text-red-200 text-center mb-1 line-clamp-1">
+        <div className="absolute inset-0 bg-bg-elevated/95 flex flex-col items-center justify-center p-4">
+          <AlertCircle className="w-8 h-8 text-destructive mb-2 shrink-0" />
+          <span className="text-xs font-semibold text-destructive text-center mb-1 line-clamp-1">
             Upload Failed
           </span>
           {upload.errorMessage && (
-            <span className="text-[10px] text-red-300 text-center mb-2 line-clamp-2 leading-tight">
+            <span className="text-[10px] text-destructive text-center mb-2 line-clamp-2 leading-tight">
               {upload.errorMessage}
             </span>
           )}
           <button
             onClick={() => onRetry(upload.id)}
-            className="flex items-center gap-1.5 bg-red-500 hover:bg-red-600 text-white text-[10px] px-2 py-1 rounded-md font-medium transition-colors mt-auto"
+            className="flex items-center gap-1.5 bg-destructive-solid hover:brightness-110 text-white text-[10px] px-2 py-1 rounded-md font-medium transition-colors mt-auto"
           >
             <RefreshCw className="w-3 h-3" />
             Retry

@@ -1,3 +1,5 @@
+import { useDraftStore } from "./draft-store";
+import { useOutbox } from "./outbox-store";
 import { create } from "zustand";
 import { authApi } from "../services/api/auth";
 import { withAuthTransition } from "../lib/auth-transition";
@@ -63,6 +65,8 @@ function removeLegacyCredentials(): boolean {
 }
 
 function resetAccountState(): Promise<void> {
+  useOutbox.getState().clear();
+  useDraftStore.getState().clear();
   gateway.disconnect();
   const room = useVoiceStore.getState().room;
   // Clear the active room before disconnecting, so application listeners ignore
@@ -77,7 +81,6 @@ function resetAccountState(): Promise<void> {
   useBlockStore.getState().setBlockedUserIds([]);
   useMessageRegistry.setState({ elements: new Map(), highlightedMessageId: null });
   useUIStore.setState({
-    drafts: {},
     showCreateGuild: false,
     showJoinGuild: false,
     showInviteModal: false,

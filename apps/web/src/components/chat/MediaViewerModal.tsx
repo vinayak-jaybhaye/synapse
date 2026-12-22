@@ -1,10 +1,10 @@
 /* eslint-disable @next/next/no-img-element */
 "use client";
 
-import React, { useEffect } from "react";
+import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
-import { createPortal } from "react-dom";
 import CustomVideoPlayer from "./CustomVideoPlayer";
+import { IconButton } from "../ui/Button";
 
 interface MediaViewerModalProps {
   url: string;
@@ -21,64 +21,57 @@ export default function MediaViewerModal({
   onClose,
   isVideo,
 }: MediaViewerModalProps) {
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    if (isOpen) {
-      document.addEventListener("keydown", handleKeyDown);
-      document.body.style.overflow = "hidden";
-    }
-    return () => {
-      document.removeEventListener("keydown", handleKeyDown);
-      document.body.style.overflow = "unset";
-    };
-  }, [isOpen, onClose]);
-
-  if (!isOpen) return null;
-
-  return createPortal(
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
-      {/* Top Toolbar */}
-      <div className="absolute top-0 left-0 right-0 p-4 flex items-center justify-between text-white/80 z-10 bg-gradient-to-b from-black/60 to-transparent">
-        <div className="truncate font-medium max-w-md">{fileName}</div>
-        <div className="flex items-center gap-4">
-          <button
-            onClick={onClose}
-            className="hover:text-white transition-colors cursor-pointer"
-            title="Close (Esc)"
+  return (
+    <Dialog.Root
+      open={isOpen}
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-[80] bg-black/90" />
+        <Dialog.Content
+          className="fixed inset-0 z-[81] flex min-h-0 flex-col bg-black/80 text-white"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) onClose();
+          }}
+        >
+          <header className="flex min-h-16 shrink-0 items-center justify-between gap-4 border-b border-white/10 px-4">
+            <Dialog.Title className="truncate text-sm font-medium">{fileName}</Dialog.Title>
+            <Dialog.Description className="sr-only">Media preview</Dialog.Description>
+            <Dialog.Close asChild>
+              <IconButton
+                label="Close media viewer"
+                className="text-white hover:bg-white/10 hover:text-white"
+              >
+                <X className="size-5" />
+              </IconButton>
+            </Dialog.Close>
+          </header>
+          <div
+            className="flex min-h-0 flex-1 items-center justify-center p-3 sm:p-6"
+            onClick={(event) => {
+              if (event.target === event.currentTarget) onClose();
+            }}
+            onContextMenu={(event) => event.preventDefault()}
           >
-            <X className="h-6 w-6" />
-          </button>
-        </div>
-      </div>
-
-      {/* Main Content Area */}
-      <div
-        className="relative max-w-[90vw] max-h-[90vh] flex items-center justify-center animate-in zoom-in-95 duration-200"
-        onClick={(e) => e.stopPropagation()}
-        onContextMenu={(e) => e.preventDefault()}
-      >
-        {isVideo ? (
-          <CustomVideoPlayer
-            src={url}
-            autoPlay
-            maxHeightClass="max-h-[90vh]"
-            className="rounded drop-shadow-2xl"
-          />
-        ) : (
-          <img
-            src={url}
-            alt={fileName}
-            className="max-w-full max-h-[90vh] object-contain rounded drop-shadow-2xl"
-            onContextMenu={(e) => e.preventDefault()}
-          />
-        )}
-      </div>
-
-      {/* Background click listener */}
-      <div className="absolute inset-0 z-[-1]" onClick={onClose} />
-    </div>,
-    document.body,
+            {isVideo ? (
+              <CustomVideoPlayer
+                src={url}
+                autoPlay
+                maxHeightClass="max-h-[calc(100dvh-7rem)]"
+                className="max-w-full rounded-xl"
+              />
+            ) : (
+              <img
+                src={url}
+                alt={fileName}
+                className="max-h-full max-w-full rounded-xl object-contain"
+              />
+            )}
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }

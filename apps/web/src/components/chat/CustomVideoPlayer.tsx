@@ -243,7 +243,9 @@ export default function CustomVideoPlayer({
       {/* Bottom Controls Bar */}
       <div
         className={`absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/90 via-black/50 to-transparent pt-8 pb-2 px-3 transition-opacity duration-300 ${
-          showControls || !isPlaying ? "opacity-100" : "opacity-0 pointer-events-none"
+          showControls || !isPlaying
+            ? "opacity-100"
+            : "opacity-0 pointer-events-none focus-within:opacity-100 focus-within:pointer-events-auto pointer-coarse:opacity-100 pointer-coarse:pointer-events-auto"
         }`}
       >
         {/* Progress bar */}
@@ -259,7 +261,7 @@ export default function CustomVideoPlayer({
           />
           {/* Played */}
           <div
-            className="absolute inset-y-0 left-0 bg-indigo-500 rounded-full"
+            className="absolute inset-y-0 left-0 bg-accent rounded-full"
             style={{ width: `${progress}%` }}
           />
         </div>
@@ -269,13 +271,14 @@ export default function CustomVideoPlayer({
             {/* Play/Pause */}
             <button
               onClick={togglePlay}
-              className="text-white hover:text-indigo-300 transition-colors cursor-pointer"
-              title={isPlaying ? "Pause (k)" : "Play (k)"}
+              className="flex size-8 items-center justify-center rounded-md text-white hover:bg-white/10 transition-colors cursor-pointer"
+              title={isPlaying ? "Pause" : "Play"}
+              aria-label={isPlaying ? "Pause video" : "Play video"}
             >
               {isPlaying ? (
-                <Pause className="h-4.5 w-4.5" fill="white" />
+                <Pause className="size-5" fill="white" />
               ) : (
-                <Play className="h-4.5 w-4.5" fill="white" />
+                <Play className="size-5" fill="white" />
               )}
             </button>
 
@@ -283,8 +286,9 @@ export default function CustomVideoPlayer({
             <div className="flex items-center gap-1.5 group/vol">
               <button
                 onClick={toggleMute}
-                className="text-white hover:text-indigo-300 transition-colors cursor-pointer"
-                title={isMuted ? "Unmute (m)" : "Mute (m)"}
+                className="flex size-8 items-center justify-center rounded-md text-white hover:bg-white/10 transition-colors cursor-pointer"
+                title={isMuted ? "Unmute" : "Mute"}
+                aria-label={isMuted ? "Unmute video" : "Mute video"}
               >
                 {isMuted || volume === 0 ? (
                   <VolumeX className="h-4 w-4" />
@@ -294,12 +298,13 @@ export default function CustomVideoPlayer({
               </button>
               <input
                 type="range"
+                aria-label="Video volume"
                 min="0"
                 max="1"
                 step="0.05"
                 value={isMuted ? 0 : volume}
                 onChange={handleVolumeChange}
-                className="w-0 group-hover/vol:w-16 transition-all duration-200 accent-indigo-500 h-1 cursor-pointer opacity-0 group-hover/vol:opacity-100"
+                className="w-12 sm:w-16 accent-accent h-2 cursor-pointer"
               />
             </div>
 
@@ -312,8 +317,9 @@ export default function CustomVideoPlayer({
           {/* Fullscreen */}
           <button
             onClick={toggleFullscreen}
-            className="text-white hover:text-indigo-300 transition-colors cursor-pointer"
-            title={isFullscreen ? "Exit Fullscreen (f)" : "Fullscreen (f)"}
+            className="flex size-8 items-center justify-center rounded-md text-white hover:bg-white/10 transition-colors cursor-pointer"
+            title={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
+            aria-label={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
           >
             {isFullscreen ? <Minimize className="h-4 w-4" /> : <Maximize className="h-4 w-4" />}
           </button>

@@ -40,8 +40,8 @@ export default function MessageReactions({
           className={`inline-flex items-center gap-1.5 border px-2 py-0.5 rounded-md text-xs font-semibold select-none transition-colors ${
             canAddReactions
               ? rs.me
-                ? "bg-indigo-500/20 border-indigo-500 hover:bg-indigo-500/30 text-indigo-400 cursor-pointer"
-                : "bg-bg-secondary border-border-custom hover:border-indigo-500/50 hover:bg-bg-primary cursor-pointer"
+                ? "bg-accent/20 border-accent-border hover:bg-accent/30 text-accent-text cursor-pointer"
+                : "bg-bg-secondary border-border-custom hover:border-accent-border/50 hover:bg-bg-primary cursor-pointer"
               : "bg-bg-secondary border-border-custom opacity-70 cursor-not-allowed"
           }`}
           title={canAddReactions ? undefined : "You do not have permission to react."}

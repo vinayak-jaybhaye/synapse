@@ -8,7 +8,73 @@ import {
   FontFamily,
   MessageDensity,
 } from "../../../store/ui-store";
-import { Type, AlignJustify, Eye } from "lucide-react";
+import { Check, Hash, Type, AlignJustify, Eye } from "lucide-react";
+
+const themes: { id: ThemeType; label: string; description: string }[] = [
+  { id: "dark", label: "Dark", description: "Graphite" },
+  { id: "light", label: "Light", description: "Clean white" },
+  { id: "midnight", label: "Midnight", description: "Blue slate" },
+  { id: "oled", label: "OLED", description: "True black" },
+];
+
+const families: { id: FontFamily; label: string; font: string }[] = [
+  { id: "geist", label: "Geist", font: "var(--font-geist-sans), system-ui, sans-serif" },
+  { id: "inter", label: "Inter", font: "var(--font-inter), system-ui, sans-serif" },
+  { id: "system-ui", label: "System", font: "system-ui, sans-serif" },
+];
+
+const sizes: { id: FontSize; label: string; size: string }[] = [
+  { id: "compact", label: "Compact", size: "13px" },
+  { id: "normal", label: "Normal", size: "14px" },
+  { id: "large", label: "Large", size: "16px" },
+];
+
+function ThemePreview({ theme }: { theme: ThemeType }) {
+  return (
+    <div
+      aria-hidden="true"
+      className={`theme-${theme} flex h-[84px] overflow-hidden rounded-lg border border-border-custom bg-bg-primary text-text-primary`}
+    >
+      <div className="flex w-7 shrink-0 flex-col items-center gap-1.5 bg-bg-tertiary pt-2 border-r border-border-custom">
+        <div className="h-3.5 w-3.5 rounded-[5px] bg-accent" />
+        <div className="h-3 w-3 rounded-[4px] community-avatar community-tone-teal" />
+        <div className="h-3 w-3 rounded-[4px] community-avatar community-tone-berry" />
+      </div>
+      <div className="flex w-[30%] shrink-0 flex-col gap-2 bg-bg-secondary border-r border-border-custom px-1.5 pt-2.5">
+        <div className="h-1 w-4/5 rounded-full bg-text-secondary/60" />
+        <div className="flex h-3 items-center gap-0.5 rounded bg-surface-selected px-1">
+          <Hash className="h-2 w-2 text-accent-text shrink-0" />
+          <div className="h-0.5 flex-1 rounded-full bg-accent-text/80" />
+        </div>
+        <div className="h-0.5 w-3/4 rounded-full bg-text-muted/70" />
+      </div>
+      <div className="flex min-w-0 flex-1 flex-col gap-2 px-2 pt-2">
+        <div className="h-1 w-2/3 rounded-full bg-text-primary/70" />
+        <div className="flex items-center gap-1.5">
+          <div className="h-3.5 w-3.5 shrink-0 rounded-full community-avatar community-tone-amber" />
+          <div className="flex-1 space-y-1">
+            <div className="h-1 w-2/3 rounded-full bg-text-secondary/75" />
+            <div className="h-0.5 w-full rounded-full bg-text-muted/55" />
+          </div>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <div className="h-3.5 w-3.5 shrink-0 rounded-full community-avatar community-tone-blue" />
+          <div className="flex-1 space-y-1">
+            <div className="h-1 w-1/2 rounded-full bg-text-secondary/75" />
+            <div className="h-0.5 w-4/5 rounded-full bg-text-muted/55" />
+          </div>
+        </div>
+        <div className="mt-auto mb-2 h-3 rounded border border-border-custom bg-bg-secondary" />
+      </div>
+    </div>
+  );
+}
+
+const choice =
+  "flex min-h-10 items-center justify-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium transition-colors cursor-pointer";
+const selected = "border-accent-border bg-accent-muted text-accent-text";
+const unselected =
+  "border-border-custom bg-bg-primary text-text-secondary hover:bg-surface-hover hover:text-text-primary";
 
 export default function AppearanceTab() {
   const {
@@ -23,170 +89,143 @@ export default function AppearanceTab() {
   } = useUIStore();
 
   return (
-    <div className="space-y-6 pb-10">
-      {/* Header */}
-      <div className="border-b border-border-custom pb-3">
-        <div className="flex items-center gap-1.5">
-          <Eye className="h-4 w-4 text-text-secondary" />
-          <h3 className="text-sm font-semibold text-text-primary">Appearance</h3>
+    <div className="space-y-7 pb-10">
+      <div className="border-b border-border-custom pb-4">
+        <div className="flex items-center gap-2">
+          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-accent-muted text-accent-text">
+            <Eye className="h-4 w-4" />
+          </span>
+          <h3 className="text-lg font-semibold tracking-tight text-text-primary">Appearance</h3>
         </div>
-        <p className="text-[11px] text-text-muted mt-0.5">
-          Customize themes, sizing, and densities to match your setup.
+        <p className="mt-2 text-sm text-text-muted">
+          Choose a theme, typeface, and message spacing that feel right for you.
         </p>
       </div>
 
-      {/* Theme Section */}
-      <div className="space-y-3">
-        <div className="flex items-center gap-1">
-          <label className="text-[10px] font-bold text-text-secondary uppercase tracking-wider">
-            Themes
-          </label>
-        </div>
-        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-          {(["dark", "light", "midnight", "oled"] as ThemeType[]).map((t) => (
+      <section aria-labelledby="appearance-themes" className="space-y-3">
+        <h4 id="appearance-themes" className="text-sm font-semibold text-text-primary">
+          Color theme
+        </h4>
+        <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+          {themes.map((option) => (
             <button
-              key={t}
-              onClick={() => setTheme(t)}
-              className={`group flex flex-col gap-1.5 border p-2 rounded transition-all duration-150 cursor-pointer ${
-                theme === t
-                  ? "border-indigo-500 bg-indigo-500/5"
-                  : "border-border-custom bg-bg-secondary hover:border-text-muted"
-              }`}
+              key={option.id}
+              type="button"
+              onClick={() => setTheme(option.id)}
+              aria-pressed={theme === option.id}
+              className={`relative flex min-w-0 flex-col gap-2 rounded-xl border p-2 text-left transition-colors cursor-pointer ${theme === option.id ? "border-accent-border bg-accent-muted" : "border-border-custom bg-bg-secondary hover:bg-surface-hover"}`}
             >
-              {/* Theme Mini Preview Visual */}
-              <div
-                className={`h-12 w-full rounded border border-border-custom/30 flex flex-col p-2 gap-1 justify-center ${
-                  t === "dark"
-                    ? "bg-[#2b2d31]"
-                    : t === "light"
-                      ? "bg-white"
-                      : t === "midnight"
-                        ? "bg-[#0d0e12]"
-                        : "bg-black"
-                }`}
-              >
-                <div className="flex items-center gap-1.5">
-                  <div
-                    className={`h-3 w-3 rounded ${t === "light" ? "bg-gray-300" : "bg-gray-700"}`}
-                  />
-                  <div className="flex-1 space-y-0.5 min-w-0">
-                    <div
-                      className={`h-1 rounded w-9/12 ${
-                        t === "light" ? "bg-gray-400" : "bg-gray-600"
-                      }`}
-                    />
-                    <div
-                      className={`h-0.5 rounded w-5/12 ${
-                        t === "light" ? "bg-gray-300" : "bg-gray-800"
-                      }`}
-                    />
+              <ThemePreview theme={option.id} />
+              <div className="flex items-center justify-between gap-1 px-1 pb-0.5">
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold text-text-primary truncate">
+                    {option.label}
                   </div>
+                  <div className="text-xxs text-text-muted truncate">{option.description}</div>
                 </div>
-              </div>
-
-              {/* Title & Radio Dot */}
-              <div className="flex items-center justify-between px-0.5 mt-0.5 select-none">
-                <span className="text-xs font-semibold capitalize text-text-primary">{t}</span>
-                <div
-                  className={`h-3 w-3 rounded-full border flex items-center justify-center transition-colors ${
-                    theme === t
-                      ? "border-indigo-500 bg-indigo-500"
-                      : "border-border-custom bg-bg-primary"
-                  }`}
+                <span
+                  className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${theme === option.id ? "border-accent bg-accent text-accent-foreground" : "border-border-custom bg-bg-primary"}`}
                 >
-                  {theme === t && <div className="h-1 w-1 rounded-full bg-white" />}
-                </div>
+                  {theme === option.id && <Check className="h-3 w-3" strokeWidth={2.5} />}
+                </span>
               </div>
             </button>
           ))}
         </div>
-      </div>
+      </section>
 
-      {/* Typography settings panel group */}
-      <div className="bg-bg-secondary rounded p-3 space-y-4">
-        {/* Font Family Selection */}
+      <section
+        aria-labelledby="appearance-typography"
+        className="space-y-4 rounded-xl border border-border-custom bg-bg-secondary/65 p-4"
+      >
+        <h4
+          id="appearance-typography"
+          className="flex items-center gap-2 text-sm font-semibold text-text-primary"
+        >
+          <Type className="h-4 w-4 text-accent-text" />
+          Typography
+        </h4>
         <div className="space-y-2">
-          <div className="flex items-center gap-1">
-            <Type className="h-3.5 w-3.5 text-text-secondary" />
-            <label className="text-[10px] font-bold text-text-secondary uppercase tracking-wider">
-              Font Family
-            </label>
-          </div>
+          <p className="text-xs text-text-secondary">Font family</p>
           <div className="grid grid-cols-3 gap-2">
-            {(["inter", "geist", "system-ui"] as FontFamily[]).map((fam) => (
+            {families.map((family) => (
               <button
-                key={fam}
-                onClick={() => setFontFamily(fam)}
-                className={`border px-2.5 py-1.5 rounded text-xs font-medium capitalize text-center transition-all duration-150 cursor-pointer ${
-                  fontFamily === fam
-                    ? "border-indigo-500 bg-indigo-500/5 text-text-primary font-bold"
-                    : "border-border-custom bg-bg-primary text-text-secondary hover:border-text-muted hover:text-text-primary"
-                }`}
-                style={{
-                  fontFamily:
-                    fam === "inter"
-                      ? "var(--font-inter, sans-serif)"
-                      : fam === "geist"
-                        ? "var(--font-geist, sans-serif)"
-                        : "system-ui, sans-serif",
-                }}
+                type="button"
+                key={family.id}
+                onClick={() => setFontFamily(family.id)}
+                aria-pressed={fontFamily === family.id}
+                style={{ fontFamily: family.font }}
+                className={`${choice} ${fontFamily === family.id ? selected : unselected}`}
               >
-                {fam === "system-ui" ? "System UI" : fam}
+                {family.label}
               </button>
             ))}
           </div>
         </div>
-
-        {/* Font Size Selector */}
         <div className="space-y-2">
-          <div className="flex items-center gap-1">
-            <Type className="h-3.5 w-3.5 text-text-secondary" />
-            <label className="text-[10px] font-bold text-text-secondary uppercase tracking-wider">
-              Font Size
-            </label>
-          </div>
+          <p className="text-xs text-text-secondary">Font size</p>
           <div className="grid grid-cols-3 gap-2">
-            {(["compact", "normal", "large"] as FontSize[]).map((sz) => (
+            {sizes.map((size) => (
               <button
-                key={sz}
-                onClick={() => setFontSize(sz)}
-                className={`border px-2.5 py-1.5 rounded text-xs font-medium capitalize transition-all duration-150 cursor-pointer ${
-                  fontSize === sz
-                    ? "border-indigo-500 bg-indigo-500/5 text-text-primary font-bold"
-                    : "border-border-custom bg-bg-primary text-text-secondary hover:border-text-muted hover:text-text-primary"
-                }`}
+                type="button"
+                key={size.id}
+                onClick={() => setFontSize(size.id)}
+                aria-pressed={fontSize === size.id}
+                className={`${choice} flex-col gap-1 ${fontSize === size.id ? selected : unselected}`}
               >
-                {sz}
+                <span className="font-semibold" style={{ fontSize: size.size }}>
+                  Aa
+                </span>
+                <span className="text-xxs">{size.label}</span>
               </button>
             ))}
           </div>
         </div>
+        <div className="rounded-lg border border-border-custom bg-bg-primary p-3 leading-relaxed">
+          <div className="flex items-baseline gap-2">
+            <span className="font-semibold text-text-primary">Alex</span>
+            <span className="text-xxs text-text-muted">10:24 AM</span>
+          </div>
+          <p className="text-sm text-text-secondary">Hey, anyone around for a quick chat?</p>
+        </div>
+      </section>
 
-        {/* Message Density Selector */}
-        <div className="space-y-2">
-          <div className="flex items-center gap-1">
-            <AlignJustify className="h-3.5 w-3.5 text-text-secondary" />
-            <label className="text-[10px] font-bold text-text-secondary uppercase tracking-wider">
-              Message Density
-            </label>
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            {(["compact", "comfortable"] as MessageDensity[]).map((den) => (
-              <button
-                key={den}
-                onClick={() => setMessageDensity(den)}
-                className={`border px-2.5 py-1.5 rounded text-xs font-medium capitalize transition-all duration-150 cursor-pointer ${
-                  messageDensity === den
-                    ? "border-indigo-500 bg-indigo-500/5 text-text-primary font-bold"
-                    : "border-border-custom bg-bg-primary text-text-secondary hover:border-text-muted hover:text-text-primary"
-                }`}
+      <section
+        aria-labelledby="appearance-density"
+        className="space-y-3 rounded-xl border border-border-custom bg-bg-secondary/65 p-4"
+      >
+        <h4
+          id="appearance-density"
+          className="flex items-center gap-2 text-sm font-semibold text-text-primary"
+        >
+          <AlignJustify className="h-4 w-4 text-accent-text" />
+          Message density
+        </h4>
+        <div className="grid grid-cols-2 gap-2">
+          {(["compact", "comfortable"] as MessageDensity[]).map((density) => (
+            <button
+              type="button"
+              key={density}
+              onClick={() => setMessageDensity(density)}
+              aria-pressed={messageDensity === density}
+              className={`${choice} flex-col items-stretch gap-2 ${messageDensity === density ? selected : unselected}`}
+            >
+              <div
+                className={`flex flex-col rounded-md bg-bg-secondary p-2 ${density === "compact" ? "gap-1" : "gap-2.5"}`}
+                aria-hidden="true"
               >
-                {den}
-              </button>
-            ))}
-          </div>
+                {["community-tone-teal", "community-tone-berry"].map((tone) => (
+                  <div className="flex items-center gap-2" key={tone}>
+                    <span className={`community-avatar ${tone} h-4 w-4 shrink-0 rounded-full`} />
+                    <span className="h-1 flex-1 rounded-full bg-text-muted/50" />
+                  </div>
+                ))}
+              </div>
+              <span className="capitalize">{density}</span>
+            </button>
+          ))}
         </div>
-      </div>
+      </section>
     </div>
   );
 }

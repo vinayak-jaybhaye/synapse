@@ -1,19 +1,10 @@
 "use client";
+import { useDraftStore } from "../../store/draft-store";
+import type { Message } from "../../types";
 
 import { logError } from "@/lib/logging";
 import React, { useEffect, useRef, useState, useCallback } from "react";
 import {
-  Mic,
-  MicOff,
-  Headphones,
-  HeadphoneOff,
-  Video,
-  VideoOff,
-  Monitor,
-  MonitorOff,
-  PhoneOff,
-  Wifi,
-  WifiOff,
   Loader2,
   MessageSquare,
   Users,
@@ -21,24 +12,30 @@ import {
   Minimize,
   Volume2,
   X,
-  Menu,
+  ArrowDown,
 } from "lucide-react";
-import { useUIStore } from "../../store/ui-store";
 import { useGuildStore } from "../../store/guild-store";
 import { useChannels } from "../../services/query/useChannels";
 import { ConnectionState, RoomEvent, RemoteTrackPublication } from "livekit-client";
 import { useVoice } from "../../features/voice/useVoice";
 import ParticipantTile from "./ParticipantTile";
 import { useMessages } from "../../services/query/useMessages";
-import MessageItem from "../chat/MessageItem";
+import ConversationStart from "../chat/ConversationStart";
+import Notice from "../ui/Notice";
+import MessageTimeline from "../chat/MessageTimeline";
 import MessageComposer from "../chat/MessageComposer";
 import TypingIndicator from "../chat/TypingIndicator";
 import { useChannelPermissions } from "../../hooks/usePermissions";
-import { Message } from "../../types";
+
+import VoiceControls, { VoiceStatus } from "./VoiceControls";
+import VoicePreview from "./VoicePreview";
+import VoiceDeviceSettings from "./VoiceDeviceSettings";
 import { VoiceParticipant } from "../../features/voice/types";
 
 interface VoiceChannelViewProps {
+  navigationButton: React.ReactNode;
   channelName: string;
+  channelId: string;
 }
 
 interface GridItem {
@@ -48,31 +45,47 @@ interface GridItem {
   participant: VoiceParticipant;
 }
 
-export default function VoiceChannelView({ channelName }: VoiceChannelViewProps) {
+export default function VoiceChannelView({
+  channelName,
+  channelId,
+  navigationButton,
+}: VoiceChannelViewProps) {
   const {
     room,
     connectionState,
     participants,
-    selfState,
-    activeChannelId,
-    toggleMute,
-    toggleDeafen,
-    toggleVideo,
-    toggleScreenShare,
-    leaveVoice,
+    activeChannelId: voiceChannelId,
+    transition,
   } = useVoice();
-  const { setMobileChannelsOpen } = useUIStore();
   const { activeGuildId } = useGuildStore();
   const { channels } = useChannels(activeGuildId || undefined);
 
-  const channel = channels.find((c) => c.id === activeChannelId);
-  const { canManageMessages, canAddReactions, canMuteMembers, canDeafenMembers, canMoveMembers } =
-    useChannelPermissions(channel?.permissions, false);
+  const activeChannelId = channelId;
+  const isCurrentCall = voiceChannelId === channelId;
+  const channel = channels.find((c) => c.id === channelId);
+  const {
+    canSendMessages,
+    canManageMessages,
+    canAddReactions,
+    canMuteMembers,
+    canDeafenMembers,
+    canMoveMembers,
+    canConnect,
+  } = useChannelPermissions(channel?.permissions, false);
 
-  const isConnected = connectionState === ConnectionState.Connected;
-  const isReconnecting = connectionState === ConnectionState.Reconnecting;
-
-  const participantArray = Array.from(participants.values());
+  const isConnected = isCurrentCall && connectionState === ConnectionState.Connected && !transition;
+  const participantArray = React.useMemo(
+    () =>
+      Array.from(participants.values()).filter(
+        (participant) =>
+          participant.channel_id === channelId &&
+          (!isCurrentCall ||
+            !room ||
+            participant.user_id === room.localParticipant.identity ||
+            room.remoteParticipants.has(participant.user_id)),
+      ),
+    [participants, channelId, isCurrentCall, room],
+  );
 
   // ── Layout States ────────────────────────────────────────────────────────
   const [focusedId, setFocusedId] = useState<string | null>(null);
@@ -86,7 +99,6 @@ export default function VoiceChannelView({ channelName }: VoiceChannelViewProps)
   // Sidebar Resizing States
   const [sidebarWidth, setSidebarWidth] = useState<number>(320);
   const [isResizing, setIsResizing] = useState<boolean>(false);
-  const [mounted, setMounted] = useState<boolean>(false);
 
   // ── Chat State ───────────────────────────────────────────────────────────
   const {
@@ -95,25 +107,27 @@ export default function VoiceChannelView({ channelName }: VoiceChannelViewProps)
     hasNextPage,
     isFetchingNextPage,
     isLoading: isChatLoading,
-    sendMessage,
+    error: chatError,
     editMessage,
     deleteMessage,
     addReaction,
     removeReaction,
   } = useMessages(activeChannelId || undefined);
 
-  const [replyTarget, setReplyTarget] = useState<Message | null>(null);
+  const draftKey = `voice-chat-${activeChannelId}`;
+  const replyTarget = useDraftStore((state) => state.drafts[draftKey]?.reply);
+  const setReplyTarget = React.useCallback(
+    (reply: Message | null) => {
+      useDraftStore.getState().update(draftKey, { reply });
+    },
+    [draftKey],
+  );
   const scrollRef = useRef<HTMLDivElement>(null);
   const observerRef = useRef<HTMLDivElement>(null);
   const [showScrollBottomBtn, setShowScrollBottomBtn] = useState(false);
 
   const startWidthRef = useRef(320);
   const startXRef = useRef(0);
-
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setMounted(true);
-  }, []);
 
   const startResizing = useCallback(
     (e: React.MouseEvent) => {
@@ -160,36 +174,6 @@ export default function VoiceChannelView({ channelName }: VoiceChannelViewProps)
       return next;
     });
   }, [participantArray]);
-
-  // Keyboard Shortcuts
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (
-        document.activeElement?.tagName === "INPUT" ||
-        document.activeElement?.tagName === "TEXTAREA"
-      ) {
-        return;
-      }
-
-      switch (e.key.toLowerCase()) {
-        case "m":
-          toggleMute();
-          break;
-        case "v":
-          toggleVideo();
-          break;
-        case "s":
-          toggleScreenShare();
-          break;
-        case "l":
-          leaveVoice();
-          break;
-      }
-    };
-
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [toggleMute, toggleVideo, toggleScreenShare, leaveVoice]);
 
   // Auto-scroll chat to bottom
   const scrollToBottom = (behavior: ScrollBehavior = "auto") => {
@@ -284,6 +268,7 @@ export default function VoiceChannelView({ channelName }: VoiceChannelViewProps)
     setCustomOrder((prev) => {
       const idx1 = prev.indexOf(draggedId);
       const idx2 = prev.indexOf(targetId);
+      if (idx1 < 0 || idx2 < 0) return prev;
       const next = [...prev];
       next[idx1] = targetId;
       next[idx2] = draggedId;
@@ -310,11 +295,8 @@ export default function VoiceChannelView({ channelName }: VoiceChannelViewProps)
       if (aPinned && !bPinned) return -1;
       if (!aPinned && bPinned) return 1;
 
-      // 2. Speaking priority
-      if (a.speaking && !b.speaking) return -1;
-      if (!a.speaking && b.speaking) return 1;
-
-      // 3. Custom Drag Order priority
+      // Keep tiles stationary while participants speak.
+      // Custom drag order priority
       const aIdx = customOrder.indexOf(a.user_id);
       const bIdx = customOrder.indexOf(b.user_id);
       if (aIdx !== -1 && bIdx !== -1) return aIdx - bIdx;
@@ -379,7 +361,7 @@ export default function VoiceChannelView({ channelName }: VoiceChannelViewProps)
 
   // Manage video track subscriptions globally for the voice channel view
   useEffect(() => {
-    if (!room) return;
+    if (!room || !isCurrentCall) return;
 
     const subscribeAllRemote = () => {
       room.remoteParticipants.forEach((participant) => {
@@ -412,108 +394,99 @@ export default function VoiceChannelView({ channelName }: VoiceChannelViewProps)
         });
       });
     };
-  }, [room]);
+  }, [room, isCurrentCall]);
 
   // Determine the grid item in focus
   const activeFocusItem = focusedId ? gridItems.find((item) => item.id === focusedId) : null;
 
-  const handleSendChat = async (content: string, uploadIds?: string[]) => {
-    try {
-      const mentions = Array.from(content.matchAll(/<@(\d+)>/g)).map((match) => match[1]);
-
-      await sendMessage({
-        content,
-        attachmentUploadIds: uploadIds,
-        replyToMessageId: replyTarget?.id,
-        mentions,
-      });
-      setReplyTarget(null);
-      scrollToBottom("smooth");
-    } catch (err) {
-      logError("Failed to send message in voice channel", err);
-    }
-  };
-
   const getGridConfig = (count: number) => {
-    if (count === 1) return "grid-cols-1 w-full max-w-[640px] aspect-video";
-    if (count === 2) return "grid-cols-1 sm:grid-cols-2 w-full max-w-[960px] gap-2.5";
-    if (count <= 4) return "grid-cols-2 w-full max-w-[960px] gap-2.5";
-    return "grid-cols-2 sm:grid-cols-3 w-full max-w-[1200px] gap-2.5";
+    if (count === 1) return "grid-cols-1 max-w-[560px]";
+    if (count === 2)
+      return "grid-cols-[repeat(auto-fit,minmax(min(100%,280px),1fr))] max-w-[960px]";
+    return "grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))] max-w-[1200px]";
   };
-
-  if (!activeChannelId) return null;
 
   return (
-    <div className="flex h-full w-full bg-bg-primary text-text-primary overflow-hidden font-sans select-none relative">
+    <div
+      style={{ "--voice-panel-width": `${sidebarWidth}px` } as React.CSSProperties}
+      className={`grid h-full w-full grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto] bg-bg-primary text-text-primary overflow-hidden font-sans relative ${activePanel ? "xl:grid-cols-[minmax(0,1fr)_min(45%,var(--voice-panel-width))]" : ""}`}
+    >
       {/* Main Call Area */}
-      <div className="flex-1 flex flex-col h-full min-w-0 relative">
+      <div className="contents">
         {/* Header */}
-        <div className="flex items-center justify-between px-4 sm:px-6 py-4 bg-bg-secondary/80 border-b border-border-custom z-10">
+        <div className="ui-panel-header col-start-1 row-start-1 min-w-0 justify-between px-3 sm:px-5 bg-bg-primary z-10">
           <div className="flex items-center gap-3 min-w-0">
-            {/* Mobile Menu trigger */}
-            <button
-              onClick={() => setMobileChannelsOpen(true)}
-              className="md:hidden p-1.5 hover:bg-bg-tertiary rounded text-text-secondary hover:text-text-primary shrink-0 cursor-pointer"
-              aria-label="Toggle channels sidebar"
-            >
-              <Menu className="h-5 w-5" />
-            </button>
-
-            <div className="flex items-center justify-center h-8 w-8 rounded bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 shrink-0">
+            {navigationButton}
+            <div className="hidden min-[400px]:flex items-center justify-center size-9 rounded-lg bg-surface-selected text-accent-text shrink-0">
               <Volume2 className="h-4 w-4" />
             </div>
             <div className="flex flex-col min-w-0">
-              <span className="font-bold text-sm text-text-primary truncate">{channelName}</span>
-              <div className="flex items-center gap-1.5 text-[10px] text-text-muted">
-                {isReconnecting ? (
-                  <>
-                    <Loader2 className="h-3 w-3 text-amber-400 animate-spin" />
-                    <span className="text-amber-400">Reconnecting...</span>
-                  </>
-                ) : isConnected ? (
-                  <>
-                    <Wifi className="h-3 w-3 text-emerald-400" />
-                    <span className="text-emerald-400">Connected Securely</span>
-                  </>
-                ) : (
-                  <>
-                    <WifiOff className="h-3 w-3 text-red-400" />
-                    <span className="text-red-400">Disconnected</span>
-                  </>
-                )}
-              </div>
+              <span className="font-semibold text-base text-text-primary truncate">
+                {channelName}
+              </span>
+              {isCurrentCall ? (
+                <VoiceStatus />
+              ) : (
+                <span className="text-xs text-text-muted">Voice preview</span>
+              )}
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1 shrink-0">
+            {isCurrentCall && <VoiceDeviceSettings />}
             {/* Compact Stats Info */}
-            <div className="hidden sm:flex items-center gap-2 bg-bg-tertiary px-3 py-1.5 rounded border border-border-custom text-xs text-text-secondary">
-              <Users className="h-3.5 w-3.5 text-indigo-400" />
+            <div className="flex items-center gap-1.5 bg-bg-tertiary px-2 py-1.5 rounded-lg border border-border-custom text-xs text-text-secondary">
+              <Users className="h-3.5 w-3.5 text-accent-text" />
               <span>
-                {participantArray.length} participant
-                {participantArray.length !== 1 && "s"}
+                {participantArray.length}
+                <span className="hidden sm:inline">
+                  {" "}
+                  participant{participantArray.length !== 1 && "s"}
+                </span>
               </span>
             </div>
           </div>
         </div>
 
         {/* Grid & Presentation Layout Container */}
-        <div className="flex-1 overflow-hidden p-4 sm:p-6 relative flex items-center justify-center">
-          {gridItems.length === 0 ? (
-            <div className="flex flex-col items-center justify-center text-center py-20 text-text-muted animate-fade-in max-w-sm">
-              <div className="h-16 w-16 rounded-full bg-bg-secondary flex items-center justify-center mb-4 border border-border-custom shadow-inner">
-                <Loader2 className="h-6 w-6 text-indigo-400 animate-spin" />
+        <div
+          className={`col-start-1 row-start-2 min-h-0 min-w-0 overflow-y-auto p-3 sm:p-5 relative flex-col items-center ${activePanel ? "hidden xl:flex" : "flex"}`}
+        >
+          {!isCurrentCall ? (
+            <VoicePreview
+              guildId={activeGuildId}
+              channelId={channelId}
+              channelName={channelName}
+              canConnect={canConnect}
+              participants={participantArray}
+            />
+          ) : gridItems.length === 0 ? (
+            <div className="m-auto flex flex-col items-center gap-3 text-center">
+              <div className="flex size-16 items-center justify-center rounded-2xl bg-surface-selected text-accent-text">
+                {isConnected ? (
+                  <Volume2 className="size-7" />
+                ) : (
+                  <Loader2 className="size-7 animate-spin" />
+                )}
               </div>
-              <h3 className="font-bold text-text-primary text-sm">Setting up Connection</h3>
-              <p className="text-xs text-text-muted mt-1 leading-relaxed">
-                Waiting for LiveKit server signals to configure media streams...
+              <h2 className="font-semibold">
+                {isConnected
+                  ? "Waiting for participants"
+                  : transition === "leaving"
+                    ? "Disconnecting…"
+                    : "Connecting to voice…"}
+              </h2>
+              <p className="text-sm text-text-secondary">
+                {isConnected
+                  ? "You're in the call."
+                  : "Your call controls will be ready once connected."}
               </p>
             </div>
           ) : activeFocusItem ? (
             /* Focus Layout / Presentation Mode */
-            <div className="flex flex-col lg:flex-row gap-6 w-full h-full min-h-0">
+            <div className="flex flex-col xl:flex-row gap-3 w-full h-full min-h-0">
               {/* Focus Screen View */}
-              <div className="flex-1 min-w-0 bg-bg-secondary rounded-md overflow-hidden border border-border-custom relative flex items-center justify-center group shadow-md">
+              <div className="flex-1 min-h-0 min-w-0 bg-bg-elevated rounded-2xl overflow-hidden border border-border-custom relative flex items-center justify-center group">
                 <ParticipantTile
                   participant={activeFocusItem.participant}
                   type={activeFocusItem.type}
@@ -529,7 +502,7 @@ export default function VoiceChannelView({ channelName }: VoiceChannelViewProps)
               </div>
 
               {/* Focus Sidebar (Other Participants List) */}
-              <div className="w-full lg:w-60 flex lg:flex-col gap-4 overflow-x-auto lg:overflow-y-auto lg:h-full shrink-0 select-none pb-2 lg:pb-0 scrollbar-none">
+              <div className="w-full xl:w-48 flex xl:flex-col gap-2 overflow-x-auto xl:overflow-y-auto xl:h-full shrink-0 select-none pb-2 xl:pb-0 scrollbar-none">
                 {gridItems
                   .filter((item) => item.id !== activeFocusItem.id)
                   .map((item) => (
@@ -539,7 +512,7 @@ export default function VoiceChannelView({ channelName }: VoiceChannelViewProps)
                       onDragStart={(e) => handleDragStart(e, item.user_id)}
                       onDragOver={handleDragOver}
                       onDrop={(e) => handleDrop(e, item.user_id)}
-                      className="w-44 lg:w-full aspect-video rounded-md overflow-hidden border border-border-custom hover:border-indigo-500/50 shadow hover:scale-[1.01] transition-all duration-300 relative bg-bg-secondary"
+                      className="w-48 shrink-0 xl:w-full aspect-video rounded-xl overflow-hidden border border-border-custom hover:border-accent-border shadow transition-colors relative bg-bg-secondary"
                     >
                       <ParticipantTile
                         participant={item.participant}
@@ -559,7 +532,7 @@ export default function VoiceChannelView({ channelName }: VoiceChannelViewProps)
           ) : (
             /* Responsive Dynamic Grid View (Fit Together) */
             <div
-              className={`grid ${getGridConfig(gridItems.length)} justify-center content-center select-none`}
+              className={`grid w-full gap-3 ${getGridConfig(gridItems.length)} my-auto select-none`}
             >
               {gridItems.map((item) => (
                 <div
@@ -568,7 +541,7 @@ export default function VoiceChannelView({ channelName }: VoiceChannelViewProps)
                   onDragStart={(e) => handleDragStart(e, item.user_id)}
                   onDragOver={handleDragOver}
                   onDrop={(e) => handleDrop(e, item.user_id)}
-                  className="w-full h-full flex justify-center"
+                  className="min-w-0 w-full aspect-video"
                 >
                   <ParticipantTile
                     participant={item.participant}
@@ -587,127 +560,36 @@ export default function VoiceChannelView({ channelName }: VoiceChannelViewProps)
           )}
         </div>
 
-        {/* Floating Control Bar */}
-        <div className="px-4 py-4 sm:py-6 flex items-center justify-center shrink-0">
-          <div className="flex items-center gap-2 sm:gap-3 px-4 sm:px-6 py-2.5 sm:py-3.5 bg-bg-secondary/95 border border-border-custom rounded shadow-md">
-            {/* Microphone Switcher */}
+        {/* Controls remain reachable on narrow and short viewports. */}
+        <div className="col-start-1 row-start-3 min-w-0 border-t border-border-custom bg-bg-secondary px-3 py-3 flex flex-wrap justify-center items-center gap-4">
+          {isCurrentCall && <VoiceControls />}
+          <div className="flex items-center justify-center gap-2">
+            {(
+              [
+                { key: "chat", Icon: MessageSquare, label: "Call chat" },
+                { key: "participants", Icon: Users, label: "Participants" },
+              ] as const
+            ).map(({ key, Icon, label }) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setActivePanel(activePanel === key ? null : key)}
+                aria-label={label}
+                title={label}
+                aria-pressed={activePanel === key}
+                className={`flex size-10 items-center justify-center rounded-xl border transition-colors ${activePanel === key ? "bg-surface-selected border-accent-border text-accent-text" : "bg-bg-elevated border-border-custom text-text-secondary hover:bg-surface-hover"}`}
+              >
+                <Icon className="size-5" />
+              </button>
+            ))}
             <button
-              onClick={toggleMute}
-              title={selfState?.self_mute ? "Unmute (M)" : "Mute (M)"}
-              className={`p-2.5 rounded transition-all duration-300 border flex items-center justify-center cursor-pointer ${
-                selfState?.self_mute || selfState?.server_mute
-                  ? "bg-red-500/10 border-red-500/20 text-red-400 hover:bg-red-500/20"
-                  : "bg-emerald-500/10 border-emerald-500/20 text-emerald-400 hover:bg-emerald-500/20"
-              }`}
-            >
-              {selfState?.self_mute || selfState?.server_mute ? (
-                <MicOff className="h-4.5 w-4.5" />
-              ) : (
-                <Mic className="h-4.5 w-4.5" />
-              )}
-            </button>
-
-            {/* Deafen Switcher */}
-            <button
-              onClick={toggleDeafen}
-              title={selfState?.self_deaf ? "Undeafen" : "Deafen"}
-              className={`p-2.5 rounded transition-all duration-300 border flex items-center justify-center cursor-pointer ${
-                selfState?.self_deaf || selfState?.server_deaf
-                  ? "bg-red-500/10 border-red-500/20 text-red-400 hover:bg-red-500/20"
-                  : "bg-bg-tertiary border-border-custom text-text-secondary hover:bg-bg-secondary hover:text-text-primary"
-              }`}
-            >
-              {selfState?.self_deaf || selfState?.server_deaf ? (
-                <HeadphoneOff className="h-4.5 w-4.5" />
-              ) : (
-                <Headphones className="h-4.5 w-4.5" />
-              )}
-            </button>
-
-            {/* Video Camera Switcher */}
-            <button
-              onClick={toggleVideo}
-              title="Toggle Video (V)"
-              className={`p-2.5 rounded transition-all duration-300 border flex items-center justify-center cursor-pointer ${
-                selfState?.video
-                  ? "bg-blue-500/15 border-blue-500/25 text-blue-400 hover:bg-blue-500/25"
-                  : "bg-bg-tertiary border-border-custom text-text-secondary hover:bg-bg-secondary hover:text-text-primary"
-              }`}
-            >
-              {selfState?.video ? (
-                <Video className="h-4.5 w-4.5" />
-              ) : (
-                <VideoOff className="h-4.5 w-4.5" />
-              )}
-            </button>
-
-            {/* Screen Share Switcher - Hidden on mobile viewports */}
-            <button
-              onClick={toggleScreenShare}
-              title="Share Screen (S)"
-              className={`hidden sm:flex p-2.5 rounded transition-all duration-300 border items-center justify-center cursor-pointer ${
-                selfState?.screen_share
-                  ? "bg-purple-500/15 border-purple-500/25 text-purple-400 hover:bg-purple-500/25"
-                  : "bg-bg-tertiary border-border-custom text-text-secondary hover:bg-bg-secondary hover:text-text-primary"
-              }`}
-            >
-              {selfState?.screen_share ? (
-                <Monitor className="h-4.5 w-4.5" />
-              ) : (
-                <MonitorOff className="h-4.5 w-4.5" />
-              )}
-            </button>
-
-            <div className="w-px h-6 bg-border-custom mx-1 shrink-0" />
-
-            {/* Chat Panel Toggle */}
-            <button
-              onClick={() => setActivePanel(activePanel === "chat" ? null : "chat")}
-              title="Toggle Chat"
-              className={`p-2.5 rounded transition-all duration-300 border flex items-center justify-center cursor-pointer ${
-                activePanel === "chat"
-                  ? "bg-indigo-600/10 border-indigo-500/20 text-indigo-400"
-                  : "bg-bg-tertiary border-border-custom text-text-secondary hover:bg-bg-secondary hover:text-text-primary"
-              }`}
-            >
-              <MessageSquare className="h-4.5 w-4.5" />
-            </button>
-
-            {/* Participants Panel Toggle */}
-            <button
-              onClick={() => setActivePanel(activePanel === "participants" ? null : "participants")}
-              title="Toggle Participants"
-              className={`p-2.5 rounded transition-all duration-300 border flex items-center justify-center cursor-pointer ${
-                activePanel === "participants"
-                  ? "bg-indigo-600/10 border-indigo-500/20 text-indigo-400"
-                  : "bg-bg-tertiary border-border-custom text-text-secondary hover:bg-bg-secondary hover:text-text-primary"
-              }`}
-            >
-              <Users className="h-4.5 w-4.5" />
-            </button>
-
-            {/* Browser Fullscreen Button - Hidden on mobile viewports */}
-            <button
+              type="button"
               onClick={toggleFullscreen}
-              title="Toggle Fullscreen"
-              className="hidden sm:flex p-2.5 rounded border border-border-custom bg-bg-tertiary text-text-secondary hover:bg-bg-secondary hover:text-text-primary items-center justify-center cursor-pointer transition-colors"
+              title={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
+              aria-label={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
+              className="hidden sm:flex size-10 items-center justify-center rounded-xl border border-border-custom bg-bg-tertiary text-text-secondary hover:bg-surface-hover"
             >
-              {isFullscreen ? (
-                <Minimize className="h-4.5 w-4.5" />
-              ) : (
-                <Maximize className="h-4.5 w-4.5" />
-              )}
-            </button>
-
-            <div className="w-px h-6 bg-border-custom mx-1 shrink-0" />
-
-            {/* Disconnect Call Button */}
-            <button
-              onClick={leaveVoice}
-              title="Disconnect (L)"
-              className="p-2.5 rounded bg-red-500 border border-red-500/20 text-white hover:bg-red-600 transition-all duration-200 flex items-center justify-center cursor-pointer shadow"
-            >
-              <PhoneOff className="h-4.5 w-4.5" />
+              {isFullscreen ? <Minimize className="size-5" /> : <Maximize className="size-5" />}
             </button>
           </div>
         </div>
@@ -715,34 +597,32 @@ export default function VoiceChannelView({ channelName }: VoiceChannelViewProps)
 
       {/* Right Collapsible Panel (Responsive Overlay on Mobile/Tablet, Sidebar on Desktop) */}
       {activePanel && (
-        <div
-          style={mounted && window.innerWidth >= 1024 ? { width: `${sidebarWidth}px` } : undefined}
-          className="fixed inset-x-0 top-0 bottom-[92px] lg:bottom-0 lg:relative lg:inset-auto h-auto lg:h-full lg:w-auto border-l border-border-custom bg-bg-secondary flex flex-col z-40 lg:z-10 select-none animate-slide-in"
-        >
+        <div className="col-start-1 row-start-2 min-w-0 min-h-0 relative xl:col-start-2 xl:row-start-1 xl:row-span-3 border-l border-border-custom bg-bg-secondary flex flex-col z-10 select-none">
           {/* Resize Handle (Desktop Only - lg and above) */}
           <div
             onMouseDown={startResizing}
-            className="hidden lg:block absolute top-0 left-0 w-1.5 h-full cursor-col-resize hover:bg-indigo-500/40 active:bg-indigo-500 transition-colors z-30"
+            className="hidden xl:block absolute top-0 left-0 w-1.5 h-full cursor-col-resize hover:bg-accent/40 active:bg-accent transition-colors z-30"
           />
 
           {/* Panel Header */}
           <div className="flex items-center justify-between px-4 py-3 border-b border-border-custom bg-bg-tertiary/40">
-            <span className="font-bold text-xs tracking-wider text-text-primary uppercase flex items-center gap-2">
+            <span className="font-semibold text-sm text-text-primary flex items-center gap-2">
               {activePanel === "chat" && (
                 <>
-                  <MessageSquare className="h-3.5 w-3.5 text-indigo-400" />
+                  <MessageSquare className="h-3.5 w-3.5 text-accent-text" />
                   <span>Channel Chat</span>
                 </>
               )}
               {activePanel === "participants" && (
                 <>
-                  <Users className="h-3.5 w-3.5 text-indigo-400" />
+                  <Users className="h-3.5 w-3.5 text-accent-text" />
                   <span>Active Users ({participantArray.length})</span>
                 </>
               )}
             </span>
             <button
               onClick={() => setActivePanel(null)}
+              aria-label="Close panel"
               className="p-1 hover:bg-bg-tertiary rounded text-text-secondary hover:text-text-primary transition-colors cursor-pointer"
             >
               <X className="h-4 w-4" />
@@ -757,7 +637,7 @@ export default function VoiceChannelView({ channelName }: VoiceChannelViewProps)
                 <div
                   ref={scrollRef}
                   onScroll={handleScroll}
-                  className="flex-1 overflow-y-auto p-4 space-y-6 relative"
+                  className="flex-1 overflow-y-auto px-4 pb-4 relative"
                   role="region"
                   aria-label="Voice channel chat messages"
                 >
@@ -765,56 +645,48 @@ export default function VoiceChannelView({ channelName }: VoiceChannelViewProps)
                   {hasNextPage && (
                     <div ref={observerRef} className="h-8 flex items-center justify-center py-2">
                       {isFetchingNextPage ? (
-                        <Loader2 className="h-5 w-5 text-indigo-500 animate-spin" />
+                        <Loader2 className="h-5 w-5 text-accent-text animate-spin" />
                       ) : (
                         <span className="text-[10px] text-text-muted">Load more history</span>
                       )}
                     </div>
                   )}
 
-                  {/* Start of channel banner */}
-                  {!hasNextPage && !isChatLoading && (
-                    <div className="flex flex-col gap-1.5 pb-4 border-b border-border-custom/40">
-                      <div className="h-10 w-10 rounded bg-bg-tertiary flex items-center justify-center font-bold text-text-primary text-xl select-none mb-1">
-                        <Volume2 className="h-5 w-5" />
-                      </div>
-                      <h2 className="text-sm font-bold text-text-primary">
-                        Welcome to the #{channelName} call chat!
-                      </h2>
-                      <p className="text-text-secondary text-[11px]">
-                        This is the beginning of the text chat for this voice call.
-                      </p>
-                    </div>
+                  {!hasNextPage && !isChatLoading && !chatError && (
+                    <ConversationStart
+                      conversation={{ kind: "voice", name: channelName }}
+                      empty={messages.length === 0}
+                      canSend={canSendMessages}
+                    />
                   )}
 
                   {isChatLoading ? (
                     <div className="flex-1 flex items-center justify-center h-32">
-                      <Loader2 className="h-6 w-6 text-indigo-500 animate-spin" />
+                      <Loader2 className="h-6 w-6 text-accent-text animate-spin" />
                     </div>
+                  ) : chatError ? (
+                    <Notice tone="error" className="mt-4">
+                      Messages could not be loaded. Please try again.
+                    </Notice>
                   ) : (
-                    <div className="flex flex-col gap-1.5">
-                      {messages.map((msg) => (
-                        <MessageItem
-                          key={msg.id}
-                          msg={msg}
-                          onReply={() => setReplyTarget(msg)}
-                          onEdit={async (messageId, content) => {
-                            await editMessage({ messageId, content });
-                          }}
-                          onDelete={async (messageId) => {
-                            await deleteMessage(messageId);
-                          }}
-                          onAddReaction={async (messageId, emoji) => {
-                            await addReaction({ messageId, emoji });
-                          }}
-                          onRemoveReaction={async (messageId, emoji) => {
-                            await removeReaction({ messageId, emoji });
-                          }}
-                          canManageMessages={canManageMessages}
-                          canAddReactions={canAddReactions}
-                        />
-                      ))}
-                    </div>
+                    <MessageTimeline
+                      messages={messages}
+                      onReply={setReplyTarget}
+                      onEdit={async (messageId, content) => {
+                        await editMessage({ messageId, content });
+                      }}
+                      onDelete={async (messageId) => {
+                        await deleteMessage(messageId);
+                      }}
+                      onAddReaction={async (messageId, emoji) => {
+                        await addReaction({ messageId, emoji });
+                      }}
+                      onRemoveReaction={async (messageId, emoji) => {
+                        await removeReaction({ messageId, emoji });
+                      }}
+                      canManageMessages={canManageMessages}
+                      canAddReactions={canAddReactions}
+                    />
                   )}
                 </div>
 
@@ -822,16 +694,16 @@ export default function VoiceChannelView({ channelName }: VoiceChannelViewProps)
                 {showScrollBottomBtn && (
                   <button
                     onClick={() => scrollToBottom("smooth")}
-                    className="absolute bottom-16 right-4 bg-indigo-600 hover:bg-indigo-700 text-white rounded-full p-2 shadow-md border border-indigo-500 flex items-center justify-center cursor-pointer transition-transform hover:scale-105 active:scale-95 z-20"
+                    className="absolute bottom-16 right-4 bg-accent hover:bg-accent-hover text-accent-foreground rounded-full p-2 shadow-md border border-accent-border flex items-center justify-center cursor-pointer transition-transform hover:scale-105 active:scale-95 z-20"
                     title="Scroll to bottom"
                     aria-label="Scroll to bottom"
                   >
-                    <X className="h-3.5 w-3.5 rotate-45" />
+                    <ArrowDown className="h-3.5 w-3.5" />
                   </button>
                 )}
 
                 {/* Message Composer & Reply Target Bar */}
-                <div className="shrink-0 bg-bg-secondary z-10 px-3 pb-3">
+                <div className="shrink-0 bg-bg-secondary z-10 px-4 pb-3">
                   {replyTarget && (
                     <div className="bg-bg-tertiary border border-border-custom border-b-0 rounded-t px-3 py-1 flex items-center justify-between text-[10px] text-text-secondary">
                       <div className="flex items-center gap-1 truncate">
@@ -855,8 +727,8 @@ export default function VoiceChannelView({ channelName }: VoiceChannelViewProps)
                     <MessageComposer
                       channelId={activeChannelId}
                       placeholder="Message call chat..."
-                      onSend={handleSendChat}
-                      draftKey={`voice-chat-${activeChannelId}`}
+                      onSent={() => scrollToBottom("smooth")}
+                      draftKey={draftKey}
                       permissions={channel?.permissions}
                       isDM={false}
                       guildId={activeGuildId || undefined}

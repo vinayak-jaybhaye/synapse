@@ -127,7 +127,7 @@ export default function MentionPickerPopover({
               aria-selected={index === activeIndex}
               className={`w-full flex items-center gap-2.5 px-2 py-1.5 rounded-md text-left transition-colors cursor-pointer ${
                 index === activeIndex
-                  ? "bg-indigo-600/20 text-text-primary"
+                  ? "bg-accent/20 text-text-primary"
                   : "text-text-secondary hover:bg-bg-tertiary hover:text-text-primary"
               }`}
               onClick={() => onSelect(member)}
@@ -140,7 +140,7 @@ export default function MentionPickerPopover({
                   className="w-6 h-6 rounded-full object-cover shrink-0"
                 />
               ) : (
-                <div className="w-6 h-6 rounded-full bg-indigo-600 flex items-center justify-center text-white text-xs font-bold shrink-0">
+                <div className="w-6 h-6 rounded-full bg-accent flex items-center justify-center text-accent-foreground text-xs font-bold shrink-0">
                   {(member.username || "?")[0].toUpperCase()}
                 </div>
               )}

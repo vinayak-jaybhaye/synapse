@@ -1,48 +1,48 @@
-import React from "react";
+import { useLayoutEffect } from "react";
+import Notice from "../ui/Notice";
+import { useSettingsGuard } from "./SettingsGuard";
+import { Loader2 } from "lucide-react";
+import { Button } from "../ui/Button";
 
 interface UnsavedChangesBarProps {
   show: boolean;
-  onSave: () => void;
+  onSave: () => Promise<void>;
   onDiscard: () => void;
-  isSaving: boolean;
 }
 
-export default function UnsavedChangesBar({
-  show,
-  onSave,
-  onDiscard,
-  isSaving,
-}: UnsavedChangesBarProps) {
-  if (!show) return null;
-
+export default function UnsavedChangesBar({ show, onSave, onDiscard }: UnsavedChangesBarProps) {
+  const { register, resolve, busy, uploading, error, confirming } = useSettingsGuard();
+  useLayoutEffect(() => {
+    if (show) return register({ save: onSave, discard: onDiscard });
+  }, [register, show, onSave, onDiscard]);
+  if (!show) return error && !confirming ? <Notice tone="error">{error}</Notice> : null;
   return (
-    <div className="absolute bottom-4 left-1/2 -translate-x-1/2 w-full max-w-2xl px-4 z-50">
-      <div className="bg-bg-tertiary border border-border-custom shadow-md rounded p-2 flex items-center justify-between text-xs">
-        <span className="font-medium text-text-primary pl-2">
-          Careful — you have unsaved changes!
+    <div className="sticky bottom-0 z-20 mt-auto w-full pt-4">
+      {error && !confirming && <Notice tone="error">{error}</Notice>}
+      <div
+        className="ui-card flex flex-wrap items-center justify-between gap-3 p-3 shadow-lg"
+        role="status"
+      >
+        <span className="flex items-center gap-2 text-sm font-medium">
+          <span className="size-2 rounded-full bg-warning" /> Unsaved changes
         </span>
-        <div className="flex gap-2 items-center">
-          <button
-            onClick={onDiscard}
-            disabled={isSaving}
-            className="px-3 py-1 text-text-secondary hover:text-text-primary hover:bg-bg-secondary rounded transition-colors disabled:opacity-50 cursor-pointer"
+        <div className="ml-auto flex items-center gap-2">
+          <Button
+            variant="ghost"
+            compact
+            onClick={() => resolve("discard")}
+            disabled={busy || uploading}
           >
             Reset
-          </button>
-          <button
-            onClick={onSave}
-            disabled={isSaving}
-            className="px-3 py-1 font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded transition-colors disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
+          </Button>
+          <Button
+            variant="primary"
+            compact
+            onClick={() => resolve("save")}
+            disabled={busy || uploading}
           >
-            {isSaving ? (
-              <>
-                <div className="w-2.5 h-2.5 border border-white/30 border-t-white rounded-full animate-spin" />
-                <span>Saving...</span>
-              </>
-            ) : (
-              <span>Save Changes</span>
-            )}
-          </button>
+            {busy && <Loader2 className="size-4 animate-spin" />}Save changes
+          </Button>
         </div>
       </div>
     </div>

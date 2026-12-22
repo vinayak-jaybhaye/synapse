@@ -1,8 +1,10 @@
 "use client";
 
 import React, { useState } from "react";
-import * as Dialog from "@radix-ui/react-dialog";
-import { Copy, X, Check } from "lucide-react";
+import Dialog from "../ui/Dialog";
+import Notice from "../ui/Notice";
+import { Button } from "../ui/Button";
+import { Copy, Check, RefreshCw } from "lucide-react";
 import { useUIStore } from "../../store/ui-store";
 import { useGuildStore } from "../../store/guild-store";
 import { useCreateInvite } from "../../services/query/useInvites";
@@ -35,7 +37,7 @@ export default function InviteModal() {
 
   // Generate invite code when modal opens
   React.useEffect(() => {
-    if (showInviteModal && activeGuildId && !inviteCode) {
+    if (showInviteModal && activeGuildId && !inviteCode && !error && !isCreating) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       handleGenerateInvite();
     }
@@ -45,7 +47,7 @@ export default function InviteModal() {
       setCopied(false);
       setError(null);
     }
-  }, [showInviteModal, activeGuildId, inviteCode, handleGenerateInvite]);
+  }, [showInviteModal, activeGuildId, inviteCode, handleGenerateInvite, error, isCreating]);
 
   const handleCopy = async () => {
     if (!inviteCode) return;
@@ -57,50 +59,39 @@ export default function InviteModal() {
   };
 
   return (
-    <Dialog.Root open={showInviteModal} onOpenChange={setShowInviteModal}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 bg-black/60 z-50 animate-fade-in" />
-        <Dialog.Content className="fixed top-[50%] left-[50%] translate-x-[-50%] translate-y-[-50%] w-[380px] bg-bg-primary rounded-md shadow-lg z-50 border border-border-custom overflow-hidden flex flex-col font-sans select-none">
-          <div className="p-3 flex justify-between items-center bg-bg-secondary border-b border-border-custom">
-            <Dialog.Title className="text-xs font-bold text-text-primary uppercase tracking-wider">
-              Invite to {activeGuild?.name || "Server"}
-            </Dialog.Title>
-            <Dialog.Close asChild>
-              <button className="text-text-secondary hover:text-text-primary transition-colors cursor-pointer rounded p-0.5 hover:bg-bg-tertiary">
-                <X size={14} />
-              </button>
-            </Dialog.Close>
+    <Dialog
+      open={showInviteModal}
+      onClose={() => setShowInviteModal(false)}
+      title={`Invite to ${activeGuild?.name || "server"}`}
+      description="Share an invite code with people you want to join."
+    >
+      <div className="ui-dialog-body space-y-4">
+        {error && <Notice tone="error">{error}</Notice>}
+        <label className="block space-y-2">
+          <span className="ui-label">Invite code</span>
+          <div className="flex gap-2">
+            <input
+              className="ui-input font-mono min-w-0"
+              readOnly
+              value={inviteCode || ""}
+              placeholder={isCreating ? "Generating…" : "Invite code unavailable"}
+              onFocus={(event) => event.currentTarget.select()}
+            />
+            <Button variant="primary" onClick={handleCopy} disabled={!inviteCode || isCreating}>
+              {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
+              {copied ? "Copied" : "Copy"}
+            </Button>
           </div>
-
-          <div className="p-4 space-y-3.5">
-            {error && (
-              <div className="p-2 bg-red-500/10 border border-red-500/20 text-red-500 rounded text-xs text-center font-medium">
-                {error}
-              </div>
-            )}
-
-            <p className="text-xs text-text-secondary leading-relaxed">
-              Share this invite code with others to grant access to your server!
-            </p>
-
-            <div className="flex items-center gap-2">
-              <div className="flex-1 bg-bg-tertiary border border-border-custom rounded px-2.5 py-1.5 text-xs text-text-primary font-mono select-all truncate outline-none">
-                {isCreating ? "Generating..." : inviteCode || "..."}
-              </div>
-              <button
-                onClick={handleCopy}
-                disabled={!inviteCode || isCreating}
-                className="bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed text-white px-3 py-1.5 rounded flex items-center justify-center text-xs font-semibold transition-colors cursor-pointer shadow-sm"
-              >
-                {copied ? <Check size={14} /> : <Copy size={14} />}
-                <span className="ml-1.5">{copied ? "Copied" : "Copy Code"}</span>
-              </button>
-            </div>
-
-            <p className="text-[10px] text-text-muted">Your invite code will expire in 7 days.</p>
-          </div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+        </label>
+        <div className="flex items-center justify-between gap-3">
+          <p className="text-xs text-text-muted">Expires in 7 days.</p>
+          {error && (
+            <Button compact onClick={handleGenerateInvite} disabled={isCreating}>
+              <RefreshCw className="size-4" /> Try again
+            </Button>
+          )}
+        </div>
+      </div>
+    </Dialog>
   );
 }

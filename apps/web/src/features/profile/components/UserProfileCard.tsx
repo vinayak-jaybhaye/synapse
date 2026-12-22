@@ -1,9 +1,10 @@
-/* eslint-disable @next/next/no-img-element */
 "use client";
 import { logError } from "@/lib/logging";
 import React from "react";
 import { UserProfile } from "../../../types";
 import { getMediaUrl } from "../../../lib/media";
+import ProfileCard from "../../../components/ui/ProfileCard";
+import { Button } from "../../../components/ui/Button";
 import { MessageSquare, ShieldBan, ShieldCheck } from "lucide-react";
 import { useDMs } from "../../../services/query/useDMs";
 import { useChannelStore } from "../../../store/channel-store";
@@ -47,18 +48,18 @@ export default function UserProfileCard({ profile, isLoading, onClose }: UserPro
   };
   if (isLoading) {
     return (
-      <div className="w-[300px] max-w-[calc(100vw-32px)] bg-[#111214] border border-[#1e1f22] rounded-lg overflow-hidden shadow-xl flex flex-col animate-pulse">
+      <div className="w-[300px] max-w-[calc(100vw-32px)] bg-bg-elevated border border-border-custom rounded-xl overflow-hidden shadow-xl flex flex-col animate-pulse">
         <div className="h-24 bg-bg-tertiary" />
         <div className="px-4 pb-4">
           <div className="relative -mt-10 mb-3">
-            <div className="w-20 h-20 rounded-full bg-border-color border-4 border-[#111214]" />
+            <div className="w-20 h-20 rounded-full bg-border-custom border-4 border-bg-elevated" />
           </div>
           <div className="space-y-3">
-            <div className="h-5 bg-border-color rounded w-1/2" />
-            <div className="h-4 bg-border-color rounded w-1/3" />
-            <div className="h-px bg-border-color w-full my-3" />
-            <div className="h-4 bg-border-color rounded w-full" />
-            <div className="h-4 bg-border-color rounded w-4/5" />
+            <div className="h-5 bg-border-custom rounded w-1/2" />
+            <div className="h-4 bg-border-custom rounded w-1/3" />
+            <div className="h-px bg-border-custom w-full my-3" />
+            <div className="h-4 bg-border-custom rounded w-full" />
+            <div className="h-4 bg-border-custom rounded w-4/5" />
           </div>
         </div>
       </div>
@@ -74,113 +75,38 @@ export default function UserProfileCard({ profile, isLoading, onClose }: UserPro
   });
 
   return (
-    <div className="w-[300px] max-w-[calc(100vw-32px)] bg-[#111214] border border-[#1e1f22] rounded-lg overflow-hidden shadow-xl flex flex-col text-text-primary">
-      {/* Banner */}
-      <div
-        className={`h-24 w-full ${!profile.banner_key ? "bg-indigo-600" : ""}`}
-        style={
-          profile.banner_key
-            ? {
-                backgroundImage: `url(${getMediaUrl(profile.banner_key)})`,
-                backgroundSize: "cover",
-                backgroundPosition: "center",
-              }
-            : {}
-        }
-      />
-
-      {/* Body */}
-      <div className="px-4 pb-4">
-        {/* Avatar positioned halfway over the banner */}
-        <div className="relative -mt-10 mb-2 flex justify-between items-end">
-          <div className="w-20 h-20 rounded-full border-4 border-[#111214] bg-indigo-500 flex items-center justify-center font-bold text-white text-2xl overflow-hidden shadow-sm relative">
-            {profile.avatar_key ? (
-              <img
-                src={getMediaUrl(profile.avatar_key)}
-                alt={profile.username}
-                className="w-full h-full object-cover"
-              />
-            ) : (
-              profile.username?.charAt(0).toUpperCase() || "?"
-            )}
-            {/* Status indicator could go here in the future */}
-          </div>
-        </div>
-
-        {/* User Info */}
-        <div className="mb-3 min-w-0">
-          <h2
-            className="text-xl font-bold leading-tight truncate"
-            title={profile.display_name || profile.username}
-          >
-            {profile.display_name || profile.username}
-          </h2>
-          <p className="text-sm text-text-muted truncate" title={profile.username}>
-            @{profile.username}
-          </p>
-        </div>
-
-        <div className="h-px bg-border-color w-full my-3" />
-
-        {/* About Me / Bio */}
-        {profile.bio && (
-          <div className="mb-4">
-            <h3 className="text-xs font-bold text-text-primary uppercase tracking-wider mb-1">
-              About Me
-            </h3>
-            <p className="text-sm text-text-secondary whitespace-pre-wrap">{profile.bio}</p>
-          </div>
-        )}
-
-        {/* Member Since */}
-        <div className="mb-4">
-          <h3 className="text-xs font-bold text-text-primary uppercase tracking-wider mb-1">
-            Member Since
-          </h3>
-          <p className="text-sm text-text-secondary">{joinedDate}</p>
-        </div>
-
-        {/* Mutual Guilds (Future placeholder if we expand it) */}
+    <div className="w-[320px] max-w-[calc(100vw-32px)]">
+      <ProfileCard
+        id={profile.id}
+        name={profile.display_name || profile.username}
+        username={profile.username}
+        avatarUrl={profile.avatar_key ? getMediaUrl(profile.avatar_key) : undefined}
+        bannerUrl={profile.banner_key ? getMediaUrl(profile.banner_key) : undefined}
+        bio={profile.bio}
+        joinedDate={joinedDate}
+      >
         {profile.mutual_guilds !== undefined && profile.mutual_guilds > 0 && (
-          <div className="mb-4">
-            <p className="text-sm text-text-secondary">
-              {profile.mutual_guilds} Mutual Server
-              {profile.mutual_guilds !== 1 ? "s" : ""}
-            </p>
-          </div>
+          <p className="text-xs text-text-muted">
+            {profile.mutual_guilds} mutual server{profile.mutual_guilds !== 1 ? "s" : ""}
+          </p>
         )}
-
         {!isMe && (
           <div className="flex gap-2">
-            <button
-              onClick={handleMessage}
-              className="flex-1 flex items-center justify-center gap-2 py-2 bg-indigo-500 hover:bg-indigo-600 text-white rounded text-sm font-semibold transition-colors"
-            >
-              <MessageSquare className="h-4 w-4" />
-              Message
-            </button>
-            <button
+            <Button variant="primary" onClick={handleMessage} className="flex-1">
+              <MessageSquare className="size-4" /> Message
+            </Button>
+            <Button
+              variant="secondary"
               onClick={() => (isBlocked ? unblockUser(profile.id) : blockUser(profile.id))}
               disabled={isBlocking || isUnblocking}
-              className={`flex-1 flex items-center justify-center gap-2 py-2 rounded text-sm font-semibold transition-colors ${
-                isBlocked
-                  ? "bg-green-600 hover:bg-green-700 text-white"
-                  : "bg-red-500 hover:bg-red-600 text-white"
-              } disabled:opacity-50`}
+              className={isBlocked ? "text-text-secondary" : "text-destructive"}
             >
-              {isBlocked ? (
-                <>
-                  <ShieldCheck className="h-4 w-4" /> Unblock
-                </>
-              ) : (
-                <>
-                  <ShieldBan className="h-4 w-4" /> Block
-                </>
-              )}
-            </button>
+              {isBlocked ? <ShieldCheck className="size-4" /> : <ShieldBan className="size-4" />}
+              {isBlocked ? "Unblock" : "Block"}
+            </Button>
           </div>
         )}
-      </div>
+      </ProfileCard>
     </div>
   );
 }

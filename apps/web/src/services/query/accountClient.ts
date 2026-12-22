@@ -7,7 +7,8 @@ import { useUIStore } from "../../store/ui-store";
 export function createAccountQueryClient(sessionVersion: number): QueryClient {
   return new QueryClient({
     mutationCache: new MutationCache({
-      onError: (error) => {
+      onError: (error, _variables, _context, mutation) => {
+        if (mutation.meta?.inlineError) return;
         if (axios.isCancel(error) || useAuthStore.getState().sessionVersion !== sessionVersion)
           return;
         useUIStore.getState().showToast(normalizeError(error).message, "error");

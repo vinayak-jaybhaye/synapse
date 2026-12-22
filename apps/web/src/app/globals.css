@@ -5,114 +5,147 @@
    Production-grade token system, animations, and utilities.
    ========================================================================== */
 
-/* 1. Base Variables & Defaults
-   -------------------------------------------------------------------------- */
+/* Theme roles are shared by the application, dialogs, public pages and previews. */
+:root,
+.theme-dark {
+  color-scheme: dark;
+  --bg-primary: #1a1b20;
+  --bg-secondary: #15161a;
+  --bg-tertiary: #101115;
+  --bg-elevated: #23252b;
+  --border-color: #30323a;
+  --text-primary: #f2f2f5;
+  --text-secondary: #c3c5cf;
+  --text-muted: #9295a3;
+  --accent: #7361df;
+  --accent-hover: #6451ce;
+  --accent-text: #b6aaff;
+  --accent-border: #a294f5;
+  --accent-foreground: #ffffff;
+  --destructive: #ff8d96;
+  --destructive-solid: #bc3547;
+  --success: #66d7a5;
+  --warning: #efc37b;
+  --info: #8bbdfd;
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 12%);
+  --shadow-md: 0 8px 24px rgb(0 0 0 / 25%);
+  --shadow-lg: 0 18px 48px rgb(0 0 0 / 35%);
+  --shadow-xl: 0 24px 72px rgb(0 0 0 / 42%);
+}
+
 :root {
-  /* Surface colors */
-  --bg-primary: #18181b;
-  --bg-secondary: #27272a;
-  --bg-tertiary: #09090b;
-  --border-color: #3f3f46;
-
-  /* Text colors */
-  --text-primary: #f4f4f5;
-  --text-secondary: #d4d4d8;
-  --text-muted: #71717a;
-
-  /* Accent colors */
-  --accent: #6366f1;
-  --accent-hover: #818cf8;
-  --accent-muted: rgba(99, 102, 241, 0.15);
-  --accent-border: rgba(99, 102, 241, 0.3);
-  --destructive: #ef4444;
-  --destructive-muted: rgba(239, 68, 68, 0.12);
-  --success: #10b981;
-  --success-muted: rgba(16, 185, 129, 0.12);
-  --warning: #f59e0b;
-
-  /* Gradients */
-  --gradient-brand: linear-gradient(135deg, #6366f1 0%, #8b5cf6 50%, #ec4899 100%);
-  --gradient-surface: linear-gradient(180deg, var(--bg-secondary) 0%, var(--bg-primary) 100%);
-
-  /* Typography */
+  --community-violet: #7661c7;
+  --community-blue: #3769ab;
+  --community-teal: #207e79;
+  --community-berry: #a54e77;
+  --community-amber: #a8642e;
+  --community-green: #367c56;
   --font-size-base: 14px;
-  --font-size-message: 15px;
-  --font-sans-custom: var(--font-geist-sans), sans-serif;
-
-  /* Spacing — message layout */
-  --message-padding-y: 6px;
-  --message-gap: 12px;
-
-  /* Transitions */
-  --transition-fast: 150ms cubic-bezier(0.4, 0, 0.2, 1);
-  --transition-base: 200ms cubic-bezier(0.4, 0, 0.2, 1);
-  --transition-slow: 300ms cubic-bezier(0.4, 0, 0.2, 1);
-  --transition-spring: 400ms cubic-bezier(0.34, 1.56, 0.64, 1);
-
-  /* Elevation */
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
-  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.4);
-  --shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.5);
-  --shadow-xl: 0 16px 48px rgba(0, 0, 0, 0.6);
-
-  /* Radii */
+  --text-xxs: 0.6875rem;
+  --font-sans-custom: var(--font-geist-sans), system-ui, sans-serif;
+  --transition-fast: 140ms ease;
+  --transition-base: 180ms ease;
+  --transition-slow: 250ms ease;
+  --transition-spring: 350ms ease;
   --radius-sm: 6px;
-  --radius-md: 10px;
-  --radius-lg: 14px;
-  --radius-xl: 20px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
   --radius-full: 9999px;
 }
 
-/* 2. Theme Variants
-   -------------------------------------------------------------------------- */
 .theme-light {
+  color-scheme: light;
   --bg-primary: #ffffff;
-  --bg-secondary: #f4f4f5;
-  --bg-tertiary: #e4e4e7;
-  --border-color: #d4d4d8;
-  --text-primary: #09090b;
-  --text-secondary: #27272a;
-  --text-muted: #71717a;
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.06);
-  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.08);
-  --shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.1);
-  --shadow-xl: 0 16px 48px rgba(0, 0, 0, 0.14);
+  --bg-secondary: #f6f7f9;
+  --bg-tertiary: #ebedf2;
+  --bg-elevated: #f9f9fc;
+  --border-color: #dfe1e7;
+  --text-primary: #20212b;
+  --text-secondary: #4c5060;
+  --text-muted: #6b7080;
+  --accent: #6754d2;
+  --accent-hover: #5742ba;
+  --accent-text: #5843bd;
+  --accent-border: #7561d0;
+  --accent-foreground: #ffffff;
+  --destructive: #b32640;
+  --destructive-solid: #b32640;
+  --success: #14764e;
+  --warning: #986010;
+  --info: #205da7;
+  --shadow-sm: 0 1px 2px rgb(26 27 32 / 5%);
+  --shadow-md: 0 8px 24px rgb(26 27 32 / 9%);
+  --shadow-lg: 0 18px 48px rgb(26 27 32 / 13%);
+  --shadow-xl: 0 24px 72px rgb(26 27 32 / 16%);
 }
 
-.theme-dark {
-  --bg-primary: #18181b;
-  --bg-secondary: #27272a;
-  --bg-tertiary: #09090b;
-  --border-color: #3f3f46;
-  --text-primary: #f4f4f5;
-  --text-secondary: #d4d4d8;
-  --text-muted: #71717a;
+.theme-midnight,
+.theme-oled {
+  color-scheme: dark;
+  --destructive: #ff8d96;
+  --destructive-solid: #bc3547;
+  --success: #66d7a5;
+  --warning: #efc37b;
+  --info: #8bbdfd;
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 12%);
+  --shadow-md: 0 8px 24px rgb(0 0 0 / 25%);
+  --shadow-lg: 0 18px 48px rgb(0 0 0 / 35%);
+  --shadow-xl: 0 24px 72px rgb(0 0 0 / 42%);
 }
 
 .theme-midnight {
-  --bg-primary: #0f172a;
-  --bg-secondary: #1e293b;
-  --bg-tertiary: #020617;
-  --border-color: #334155;
-  --text-primary: #f8fafc;
-  --text-secondary: #cbd5e1;
-  --text-muted: #64748b;
+  --bg-primary: #151e2d;
+  --bg-secondary: #101925;
+  --bg-tertiary: #0b121e;
+  --bg-elevated: #1d293b;
+  --border-color: #2d3b50;
+  --text-primary: #edf2fa;
+  --text-secondary: #c2cde0;
+  --text-muted: #94a5bf;
+  --accent: #566bc9;
+  --accent-hover: #475ab4;
+  --accent-text: #b5c4ff;
+  --accent-border: #8a9def;
+  --accent-foreground: #ffffff;
 }
 
 .theme-oled {
-  --bg-primary: #000000;
-  --bg-secondary: #09090b;
+  --bg-primary: #09090b;
+  --bg-secondary: #101013;
   --bg-tertiary: #000000;
-  --border-color: #27272a;
-  --text-primary: #ffffff;
-  --text-secondary: #e4e4e7;
-  --text-muted: #52525b;
+  --bg-elevated: #19191e;
+  --border-color: #29292f;
+  --text-primary: #f4f4f6;
+  --text-secondary: #c5c5cf;
+  --text-muted: #9696a2;
+  --accent: #7361df;
+  --accent-hover: #6451ce;
+  --accent-text: #b6aaff;
+  --accent-border: #a294f5;
+  --accent-foreground: #ffffff;
+}
+
+:root,
+.theme-dark,
+.theme-light,
+.theme-midnight,
+.theme-oled {
+  --accent-muted: color-mix(in srgb, var(--accent) 14%, transparent);
+  --surface-hover: color-mix(in srgb, var(--text-primary) 6%, transparent);
+  --surface-selected: color-mix(in srgb, var(--accent) 14%, var(--bg-secondary));
+  --destructive-muted: color-mix(in srgb, var(--destructive) 12%, transparent);
+  --success-muted: color-mix(in srgb, var(--success) 12%, transparent);
+  --gradient-brand: linear-gradient(135deg, var(--accent), var(--community-violet));
+  --gradient-surface: linear-gradient(180deg, var(--bg-secondary), var(--bg-primary));
 }
 
 /* 3. Typography Scale Classes
    -------------------------------------------------------------------------- */
 .font-size-compact {
-  --text-xs: 0.65rem;
+  --font-size-base: 13px;
+  --text-xxs: 0.6875rem;
+  --text-xs: 0.6875rem;
   --text-sm: 0.75rem;
   --text-base: 0.875rem;
   --text-lg: 1rem;
@@ -121,6 +154,8 @@
 }
 
 .font-size-normal {
+  --font-size-base: 14px;
+  --text-xxs: 0.6875rem;
   --text-xs: 0.75rem;
   --text-sm: 0.875rem;
   --text-base: 1rem;
@@ -130,6 +165,8 @@
 }
 
 .font-size-large {
+  --font-size-base: 16px;
+  --text-xxs: 0.75rem;
   --text-xs: 0.875rem;
   --text-sm: 1rem;
   --text-base: 1.125rem;
@@ -141,7 +178,7 @@
 /* 4. Font Family Classes
    -------------------------------------------------------------------------- */
 .font-family-inter {
-  --font-sans-custom: "Inter", sans-serif;
+  --font-sans-custom: var(--font-inter), system-ui, sans-serif;
 }
 
 .font-family-geist {
@@ -154,22 +191,36 @@
 
 /* 5. Message Density Classes
    -------------------------------------------------------------------------- */
-.density-compact {
-  --message-padding-y: 2px;
-  --message-gap: 2px;
+:root,
+.density-comfortable {
+  --message-group-gap: 16px;
+  --message-line-gap: 4px;
 }
 
-.density-comfortable {
-  --message-padding-y: 8px;
-  --message-gap: 16px;
+.density-compact {
+  --message-group-gap: 8px;
+  --message-line-gap: 2px;
+}
+
+@layer components {
+  .conversation-column {
+    @apply mx-auto w-full max-w-4xl;
+  }
+  .message-row + .message-row {
+    margin-top: var(--message-group-gap);
+  }
+  .message-row + .message-row[data-grouped="true"] {
+    margin-top: var(--message-line-gap);
+  }
 }
 
 /* 6. Tailwind Theme Map
    -------------------------------------------------------------------------- */
-@theme {
+@theme inline {
   --color-bg-primary: var(--bg-primary);
   --color-bg-secondary: var(--bg-secondary);
   --color-bg-tertiary: var(--bg-tertiary);
+  --color-bg-elevated: var(--bg-elevated);
   --color-border-custom: var(--border-color);
 
   --color-text-primary: var(--text-primary);
@@ -179,11 +230,25 @@
   --color-accent: var(--accent);
   --color-accent-hover: var(--accent-hover);
   --color-accent-muted: var(--accent-muted);
+  --color-accent-text: var(--accent-text);
+  --color-accent-border: var(--accent-border);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-surface-hover: var(--surface-hover);
+  --color-surface-selected: var(--surface-selected);
+  --color-success: var(--success);
+  --color-destructive: var(--destructive);
+  --color-destructive-solid: var(--destructive-solid);
+  --color-info: var(--info);
+  --color-warning: var(--warning);
 
   --font-sans: var(--font-sans-custom);
+  --font-mono: var(--font-geist-mono), monospace;
 
-  --spacing-msg-pad: var(--message-padding-y);
-  --spacing-msg-gap: var(--message-gap);
+}
+
+@theme {
+  --text-xxs: 0.6875rem;
+  --text-xxs--line-height: 1rem;
 }
 
 /* 7. Global Element Styles
@@ -200,12 +265,61 @@ body {
     color var(--transition-base);
 }
 
-/* Accessible focus ring — visible on keyboard focus only */
-/* Excludes inputs/textareas so components can control their own focus styling */
-*:focus-visible:not(input):not(textarea) {
-  outline: 2px solid var(--accent);
+/* Keyboard focus stays visible without changing component geometry. */
+:where(button, a, input, select, [tabindex]):not(.ui-input):focus-visible {
+  outline: 2px solid var(--accent-border);
   outline-offset: 2px;
-  border-radius: 4px;
+}
+
+input[type="checkbox"],
+input[type="radio"],
+input[type="range"] {
+  accent-color: var(--accent);
+}
+button:enabled {
+  cursor: pointer;
+}
+button:disabled {
+  cursor: not-allowed;
+}
+::selection {
+  background: var(--accent-muted);
+  color: var(--text-primary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Fallback color is stable across navigation, members, and conversations. */
+.community-avatar {
+  background-color: var(--community-color, var(--accent));
+  color: #ffffff;
+}
+.community-tone-violet {
+  --community-color: var(--community-violet);
+}
+.community-tone-blue {
+  --community-color: var(--community-blue);
+}
+.community-tone-teal {
+  --community-color: var(--community-teal);
+}
+.community-tone-berry {
+  --community-color: var(--community-berry);
+}
+.community-tone-amber {
+  --community-color: var(--community-amber);
+}
+.community-tone-green {
+  --community-color: var(--community-green);
 }
 
 /* 8. Scrollbar
@@ -500,28 +614,126 @@ body {
 
 /* 12. Emoji Picker Theme Overrides
    -------------------------------------------------------------------------- */
+/* Emoji Mart consumes comma-separated RGB channels inside its shadow root. */
 em-emoji-picker {
-  --rgb-background: transparent;
+  display: flex;
+  width: 100%;
+  height: min(435px, calc(100dvh - 112px));
+  --rgb-background: 35, 37, 43;
+  --rgb-color: 242, 242, 245;
+  --rgb-input: 26, 27, 32;
+  --rgb-accent: 115, 97, 223;
+  --color-border: var(--border-color);
   --font-family: var(--font-sans-custom);
   --border-radius: 12px;
-  --color-b: var(--bg-secondary);
-  --rgb-accent: 99, 102, 241;
-  --color-border: var(--border-color);
-  --rgb-color: var(--text-primary);
-  --rgb-input: var(--bg-tertiary);
+  --shadow: none;
+}
+.theme-light em-emoji-picker {
+  --rgb-background: 249, 249, 252;
+  --rgb-color: 32, 33, 43;
+  --rgb-input: 235, 237, 242;
+  --rgb-accent: 103, 84, 210;
+}
+.theme-midnight em-emoji-picker {
+  --rgb-background: 29, 41, 59;
+  --rgb-color: 237, 242, 250;
+  --rgb-input: 21, 30, 45;
+  --rgb-accent: 86, 107, 201;
+}
+.theme-oled em-emoji-picker {
+  --rgb-background: 25, 25, 30;
+  --rgb-color: 244, 244, 246;
+  --rgb-input: 9, 9, 11;
 }
 
-em-emoji-picker::part(header) {
-  padding: 12px 16px 8px 16px;
-}
-
-em-emoji-picker::part(search-container) {
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  background-color: var(--bg-tertiary);
-}
-
-em-emoji-picker::part(search) {
-  background: transparent;
-  color: var(--text-primary);
+/* Shared product controls. Utilities may customize layout without restating states. */
+@layer components {
+  .ui-button {
+    @apply inline-flex shrink-0 items-center justify-center gap-2 rounded-lg px-4 min-h-10 text-sm font-medium transition-colors disabled:opacity-50;
+  }
+  .ui-button-primary {
+    @apply bg-accent text-accent-foreground hover:bg-accent-hover;
+  }
+  .ui-button-secondary {
+    @apply border border-border-custom bg-bg-elevated text-text-primary hover:bg-surface-hover;
+  }
+  .ui-button-ghost {
+    @apply text-text-secondary hover:bg-surface-hover hover:text-text-primary;
+  }
+  .ui-button-danger {
+    @apply bg-destructive-solid text-white hover:brightness-110;
+  }
+  .ui-button-compact {
+    @apply min-h-8 px-3 text-xs;
+  }
+  .ui-icon-button {
+    @apply inline-flex size-9 shrink-0 items-center justify-center rounded-lg text-text-muted transition-colors hover:bg-surface-hover hover:text-text-primary disabled:opacity-40;
+  }
+  .ui-icon-button[aria-pressed="true"],
+  .ui-icon-button[aria-expanded="true"] {
+    @apply bg-surface-selected text-accent-text;
+  }
+  .ui-input {
+    @apply min-h-10 w-full rounded-lg border border-border-custom bg-bg-primary px-3 py-2 text-sm text-text-primary outline-none placeholder:text-text-muted disabled:opacity-50;
+    transition:
+      border-color var(--transition-fast),
+      box-shadow var(--transition-fast);
+  }
+  .ui-input:focus {
+    border-color: var(--accent-border);
+    box-shadow: 0 0 0 3px var(--accent-muted);
+    outline: none;
+  }
+  .ui-input[aria-invalid="true"] {
+    border-color: var(--destructive);
+  }
+  .ui-label {
+    @apply block text-sm font-medium text-text-primary;
+  }
+  .ui-card {
+    @apply rounded-xl border border-border-custom bg-bg-elevated;
+  }
+  .ui-panel-header {
+    @apply flex min-h-14 sm:min-h-16 shrink-0 items-center gap-3 border-b border-border-custom px-4;
+  }
+  .ui-section-label {
+    @apply text-xs font-semibold text-text-muted;
+  }
+  .ui-heading {
+    @apply text-lg font-semibold tracking-tight text-text-primary;
+  }
+  .ui-nav-row {
+    @apply flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-sm font-medium text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary;
+  }
+  .ui-nav-row[aria-current="page"],
+  .ui-nav-row[aria-selected="true"] {
+    @apply bg-surface-selected text-accent-text;
+  }
+  .ui-dialog-overlay {
+    @apply fixed inset-0 z-50 bg-black/55;
+  }
+  .ui-dialog {
+    @apply fixed left-1/2 top-1/2 z-[51] -translate-x-1/2 -translate-y-1/2 w-[calc(100%-2rem)] max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-xl border border-border-custom bg-bg-elevated text-text-primary shadow-xl;
+  }
+  .ui-dialog-header {
+    @apply flex items-start justify-between gap-3 border-b border-border-custom p-5;
+  }
+  .ui-dialog-body {
+    @apply p-5;
+  }
+  .ui-dialog-footer {
+    @apply flex flex-wrap items-center justify-end gap-2 border-t border-border-custom p-4;
+  }
+  .ui-menu {
+    @apply z-[70] min-w-44 rounded-lg border border-border-custom bg-bg-elevated p-1 shadow-lg;
+  }
+  .ui-menu-item {
+    @apply flex min-h-9 w-full items-center gap-2.5 rounded-md px-3 text-sm text-text-secondary outline-none hover:bg-surface-hover hover:text-text-primary;
+  }
+  .ui-menu-item[data-highlighted] {
+    @apply bg-surface-hover text-text-primary;
+  }
+  .ui-menu-item[data-disabled] {
+    @apply opacity-40;
+  }
 }

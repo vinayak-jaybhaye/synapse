@@ -1,5 +1,8 @@
 "use client";
 
+import { AlertCircle, RotateCcw, Home } from "lucide-react";
+import EmptyState from "../ui/EmptyState";
+import { Button } from "../ui/Button";
 import { logError } from "@/lib/logging";
 import React, { Component, type ReactNode } from "react";
 
@@ -39,34 +42,20 @@ export default class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBo
       }
 
       return (
-        <div className="flex flex-col items-center justify-center h-screen w-screen bg-bg-primary text-text-primary gap-4 p-8">
-          <div className="h-16 w-16 rounded-full bg-red-500/10 flex items-center justify-center text-red-400 text-3xl">
-            !
-          </div>
-          <h1 className="text-xl font-bold">Something went wrong</h1>
-          <p className="text-sm text-text-muted text-center max-w-md">
-            An unexpected error occurred. This has been logged automatically.
-          </p>
-          {this.state.error && (
-            <pre className="text-xs text-text-muted bg-bg-secondary border border-border-custom rounded-xl p-4 max-w-lg overflow-auto max-h-32">
-              {this.state.error.message}
-            </pre>
-          )}
-          <div className="flex gap-3">
-            <button
-              onClick={this.handleReset}
-              className="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm rounded-xl px-5 py-2.5 cursor-pointer transition-colors"
-            >
-              Try Again
-            </button>
-            <button
-              onClick={() => (window.location.href = "/")}
-              className="bg-bg-secondary border border-border-custom text-text-secondary hover:text-text-primary font-semibold text-sm rounded-xl px-5 py-2.5 cursor-pointer transition-colors"
-            >
-              Go Home
-            </button>
-          </div>
-        </div>
+        <main className="flex min-h-dvh items-center justify-center bg-bg-primary p-6">
+          <EmptyState
+            icon={AlertCircle}
+            title="Something went wrong"
+            description="Try loading the workspace again."
+          >
+            <Button variant="primary" onClick={this.handleReset}>
+              <RotateCcw className="size-4" /> Try again
+            </Button>
+            <Button onClick={() => (window.location.href = "/")}>
+              <Home className="size-4" /> Home
+            </Button>
+          </EmptyState>
+        </main>
       );
     }
 

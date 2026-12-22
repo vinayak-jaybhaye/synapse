@@ -1,7 +1,7 @@
 "use client";
 
 import { logError } from "@/lib/logging";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback } from "react";
 import {
   Room,
   setLogLevel,
@@ -23,10 +23,10 @@ import {
   TrackPublication,
 } from "livekit-client";
 import { useChannelStore } from "../../store/channel-store";
-import { useVoiceStore, VoiceParticipant } from "./voiceStore";
+import { useVoiceStore, VoiceParticipant, VoiceControl } from "./voiceStore";
 import { useUIStore } from "../../store/ui-store";
 import { joinVoiceChannel, leaveVoiceChannel } from "../../services/api/voice";
-import { getAccountSignal } from "../../lib/api";
+import { getAccountSignal, normalizeError } from "../../lib/api";
 
 // The SDK can log signaling URLs and connection payloads. Application
 // diagnostics above the SDK use the safe metadata logger.
@@ -49,7 +49,6 @@ const roomOptions: RoomOptions = {
 // ─── Hook ──────────────────────────────────────────────────────────────────────
 export function useVoice() {
   const store = useVoiceStore();
-  const activeChannelIdRef = useRef<string | null>(null);
 
   // Helper to sync local/remote participant flags to Zustand store
   const syncParticipantState = useCallback((participant: Participant, room: Room) => {
@@ -61,7 +60,7 @@ export function useVoice() {
     const screen_share = participant.isScreenShareEnabled;
 
     const existing = store.participants.get(userId);
-    let self_deaf = existing?.self_deaf ?? false;
+    let self_deaf = existing?.channel_id === store.activeChannelId ? existing.self_deaf : false;
     // LiveKit permissions are server-controlled. Participants can edit their own metadata.
     const server_mute = participant.permissions
       ? !participant.permissions.canPublish
@@ -104,6 +103,9 @@ export function useVoice() {
     });
 
     store.setParticipant(userId, {
+      channel_id: store.activeChannelId ?? "",
+      guild_id: store.activeGuildId ?? "",
+      username: participant.name ?? existing?.username ?? userId,
       self_mute,
       self_deaf,
       server_mute,
@@ -132,31 +134,39 @@ export function useVoice() {
     }
   }, []);
 
-  // ── Leave ───────────────────────────────────────────────────────────────────
+  // All surfaces operate on the same session, including a pending token request.
   const leaveVoice = useCallback(async () => {
-    const channelId = activeChannelIdRef.current;
-    const room = store.room;
-
-    activeChannelIdRef.current = null;
-    room?.disconnect();
-    store.clearActive();
-
-    // Reset viewed channel if we were looking at the voice channel we're leaving
-    const viewedChannelId = useChannelStore.getState().activeChannelId;
-    if (viewedChannelId === channelId) {
-      useChannelStore.getState().selectChannel(null);
+    const current = useVoiceStore.getState();
+    const { room, activeChannelId, transition } = current;
+    if (!room || !activeChannelId || transition === "leaving") return;
+    current.setTransition("leaving");
+    const signal = getAccountSignal();
+    await room.disconnect().catch(() => {});
+    // The join operation owns cleanup of any token it is still requesting.
+    if (transition === "joining") return;
+    try {
+      if (!signal.aborted) await leaveVoiceChannel(activeChannelId);
+    } catch (error) {
+      if (!signal.aborted) {
+        logError("[Voice] Failed to leave channel:", error);
+        useUIStore
+          .getState()
+          .showToast("Disconnected locally. Could not confirm departure.", "error");
+      }
+    } finally {
+      if (useVoiceStore.getState().room === room) useVoiceStore.getState().endSession();
     }
-
-    if (channelId) {
-      await leaveVoiceChannel(channelId).catch(() => {});
-    }
-  }, [store]);
+  }, []);
 
   // ── Attach LiveKit Listeners ─────────────────────────────────────────────────
   const attachRoomListeners = useCallback(
     (room: Room, channelId: string, guildId: string) => {
       const signal = getAccountSignal();
-      const isCurrentRoom = () => !signal.aborted && useVoiceStore.getState().room === room;
+      const isCurrentRoom = () =>
+        !signal.aborted &&
+        useVoiceStore.getState().room === room &&
+        useVoiceStore.getState().transition !== "leaving";
+      const store = useVoiceStore.getState();
       room
         .on(RoomEvent.ConnectionStateChanged, (state: ConnectionState) => {
           if (!isCurrentRoom()) return;
@@ -180,12 +190,7 @@ export function useVoice() {
         })
         .on(RoomEvent.ActiveSpeakersChanged, (speakers: Participant[]) => {
           if (!isCurrentRoom()) return;
-          const speakingIds = new Set(speakers.map((s) => s.identity));
-          store.participants.forEach((_, userId) => {
-            store.setSpeaking(userId, speakingIds.has(userId));
-          });
-          const localId = room.localParticipant.identity;
-          store.setSpeaking(localId, speakingIds.has(localId));
+          store.setActiveSpeakers(channelId, new Set(speakers.map((speaker) => speaker.identity)));
         })
         .on(
           RoomEvent.TrackSubscribed,
@@ -304,211 +309,215 @@ export function useVoice() {
         )
         .on(RoomEvent.ParticipantPermissionsChanged, (_previous, participant) => {
           if (!isCurrentRoom()) return;
+          if (
+            participant instanceof LocalParticipant &&
+            participant.permissions?.canPublish === false &&
+            participant.isMicrophoneEnabled
+          ) {
+            void participant
+              .setMicrophoneEnabled(false)
+              .catch((error) =>
+                logError("[Voice] Failed to disable restricted microphone:", error),
+              );
+          }
           syncParticipantState(participant, room);
         })
         .on(RoomEvent.Disconnected, (reason?: DisconnectReason) => {
           if (!isCurrentRoom()) return;
           store.setConnectionState(ConnectionState.Disconnected);
+          if (useVoiceStore.getState().transition === "joining") return;
           if (reason === DisconnectReason.PARTICIPANT_REMOVED) {
             console.warn("[Voice] Ejected from the voice channel by a moderator.");
             useUIStore
               .getState()
               .showToast("Ejected from the voice channel by a moderator.", "error");
+          } else {
+            useUIStore
+              .getState()
+              .showToast("Voice connection lost. You can rejoin the channel.", "error");
           }
-          leaveVoice();
+          void leaveVoice();
         });
     },
-    [store, syncParticipantState, leaveVoice],
+    [syncParticipantState, leaveVoice],
   );
 
-  // ── Join ────────────────────────────────────────────────────────────────────
   const joinVoice = useCallback(
-    async (guildId: string, channelId: string) => {
+    async (guildId: string, channelId: string, expectedCurrentId: string | null) => {
       const signal = getAccountSignal();
-      if (store.room) {
-        await leaveVoice();
-      }
-      if (signal.aborted) return;
-
-      // 1. Obtain LiveKit token from backend
-      const { livekit_url, token } = await joinVoiceChannel(channelId);
-      if (signal.aborted) return;
-
-      // 2. Create room
-      const room = new Room(roomOptions);
-      store.setRoom(room);
-      store.setActive(guildId, channelId);
-      activeChannelIdRef.current = channelId;
-
-      // 3. Attach event listeners before connecting
-      attachRoomListeners(room, channelId, guildId);
-
-      // 4. Connect
-      try {
-        await room.connect(livekit_url, token);
-      } catch (error) {
-        if (signal.aborted) {
-          await room.disconnect().catch(() => {});
-          return;
-        }
-        throw error;
-      }
-      if (signal.aborted || useVoiceStore.getState().room !== room) {
-        await room.disconnect().catch(() => {});
+      const current = useVoiceStore.getState();
+      // A stale Join or Rejoin button must never disconnect a newer call.
+      if (
+        current.transition ||
+        current.activeChannelId !== expectedCurrentId ||
+        current.activeChannelId === channelId
+      )
         return;
-      }
+      const previous =
+        current.activeGuildId && current.activeChannelId
+          ? { guildId: current.activeGuildId, channelId: current.activeChannelId }
+          : current.joinFailure?.channelId === channelId
+            ? current.joinFailure.previous
+            : null;
+      if (current.room) await leaveVoice();
+      if (signal.aborted || useVoiceStore.getState().room) return;
 
-      // 5. Initial local participant sync
-      syncParticipantState(room.localParticipant, room);
+      const room = new Room(roomOptions);
+      useVoiceStore.setState({
+        room,
+        activeGuildId: guildId,
+        activeChannelId: channelId,
+        transition: "joining",
+        joinFailure: null,
+        connectionState: ConnectionState.Connecting,
+        selfState: null,
+      });
+      const ownsRoom = () => !signal.aborted && useVoiceStore.getState().room === room;
+      const joining = () => ownsRoom() && useVoiceStore.getState().transition === "joining";
+      let tokenIssued = false;
+      let connected = false;
+      try {
+        const { livekit_url, token } = await joinVoiceChannel(channelId);
+        tokenIssued = true;
+        if (!joining()) return;
+        attachRoomListeners(room, channelId, guildId);
+        await room.connect(livekit_url, token, { maxRetries: 1 });
+        if (!joining()) return;
+        if (room.state !== ConnectionState.Connected)
+          throw new Error("Voice connection ended before setup completed");
+        syncParticipantState(room.localParticipant, room);
+        room.remoteParticipants.forEach((participant) => syncParticipantState(participant, room));
+        connected = true;
+        useVoiceStore.getState().setTransition(null);
+      } catch (error) {
+        if (joining()) {
+          logError("[Voice] Failed to join channel:", error);
+          const failure = normalizeError(error);
+          const message = failure.status
+            ? failure.message
+            : "Unable to connect to voice. Please try again.";
+          useVoiceStore.setState({ joinFailure: { channelId, previous, message } });
+          if (useChannelStore.getState().activeChannelId !== channelId) {
+            useUIStore.getState().showToast(message, "error");
+          }
+        }
+      } finally {
+        if (!connected) {
+          if (ownsRoom()) useVoiceStore.getState().setTransition("leaving");
+          await room.disconnect().catch(() => {});
+          if (tokenIssued && !signal.aborted && (ownsRoom() || !useVoiceStore.getState().room)) {
+            await leaveVoiceChannel(channelId).catch((error) => {
+              logError("[Voice] Failed to release voice credentials:", error);
+            });
+          }
+          if (ownsRoom()) useVoiceStore.getState().endSession();
+        }
+      }
     },
-    [store, syncParticipantState, leaveVoice, attachRoomListeners],
+    [attachRoomListeners, leaveVoice, syncParticipantState],
   );
 
-  // ── Toggle Mic ──────────────────────────────────────────────────────────────
-  const toggleMute = useCallback(async () => {
-    const { room, selfState } = store;
-    if (!room) return;
-
-    // Block self-unmute if server-muted
-    if (selfState?.server_mute && selfState.self_mute) {
-      console.warn("[Voice] Cannot unmute: server-muted");
-      return;
-    }
-
-    try {
+  // Device permission prompts and SDK operations can take time. Share the
+  // pending state across the sidebar, call view, and floating controls.
+  const runControl = useCallback(
+    async (
+      control: VoiceControl,
+      action: (room: Room) => Promise<unknown>,
+      errorMessage: string,
+    ) => {
+      const current = useVoiceStore.getState();
+      const { room, transition, connectionState, pendingControls } = current;
       if (
-        typeof navigator === "undefined" ||
-        !navigator.mediaDevices ||
-        typeof navigator.mediaDevices.getUserMedia !== "function"
-      ) {
-        useUIStore
-          .getState()
-          .showToast(
-            "Microphone access is not supported in this browser or non-secure HTTP context.",
-            "error",
-          );
+        !room ||
+        transition ||
+        connectionState !== ConnectionState.Connected ||
+        pendingControls[control] ||
+        pendingControls.device
+      )
         return;
+      current.setControlPending(control, true);
+      try {
+        await action(room);
+      } catch (error) {
+        if (useVoiceStore.getState().room === room) {
+          logError("[Voice] Media operation failed:", error);
+          useUIStore.getState().showToast(errorMessage, "error");
+        }
+      } finally {
+        if (useVoiceStore.getState().room === room) {
+          if (useVoiceStore.getState().transition !== "leaving")
+            syncParticipantState(room.localParticipant, room);
+          useVoiceStore.getState().setControlPending(control, false);
+        }
       }
-      const isMuted = room.localParticipant.isMicrophoneEnabled === false;
-      await room.localParticipant.setMicrophoneEnabled(isMuted);
-    } catch (err) {
-      logError("[Voice] Failed to toggle microphone:", err);
-      useUIStore.getState().showToast("Failed to access microphone.", "error");
-    } finally {
-      syncParticipantState(room.localParticipant, room);
-    }
-  }, [store, syncParticipantState]);
+    },
+    [syncParticipantState],
+  );
 
-  // ── Toggle Deafen ───────────────────────────────────────────────────────────
-  const toggleDeafen = useCallback(async () => {
-    const { room, selfState, participants } = store;
-    if (!room) return;
-
-    if (selfState?.server_deaf && selfState.self_deaf) {
-      console.warn("[Voice] Cannot undeafen: server-deafened");
-      return;
-    }
-
-    const isDeafened = selfState?.self_deaf ?? false;
-    const nextDeaf = !isDeafened;
-
-    // Local WebRTC: mute remote audio elements for this client
-    participants.forEach((p) => {
-      if (p.audioTrack && p.audioTrack instanceof RemoteAudioTrack) {
-        p.audioTrack.setVolume(nextDeaf ? 0.0 : 1.0);
-      }
-    });
-
-    try {
-      // Update metadata on LiveKit so other participants & backend webhooks are notified
-      await room.localParticipant.setMetadata(JSON.stringify({ self_deaf: nextDeaf }));
-    } catch (err) {
-      logError("[Voice] Failed to update deafen metadata:", err);
-    } finally {
-      syncParticipantState(room.localParticipant, room);
-    }
-  }, [store, syncParticipantState]);
-
-  // ── Toggle Camera ───────────────────────────────────────────────────────────
-  const toggleVideo = useCallback(async () => {
-    const { room } = store;
-    if (!room) return;
-
-    try {
-      if (
-        typeof navigator === "undefined" ||
-        !navigator.mediaDevices ||
-        typeof navigator.mediaDevices.getUserMedia !== "function"
-      ) {
-        useUIStore
-          .getState()
-          .showToast(
-            "Camera access is not supported in this browser or non-secure HTTP context.",
-            "error",
+  const toggleMute = useCallback(
+    () =>
+      runControl(
+        "microphone",
+        async (room) => {
+          if (useVoiceStore.getState().selfState?.server_mute) return;
+          await room.localParticipant.setMicrophoneEnabled(
+            !room.localParticipant.isMicrophoneEnabled,
           );
-        return;
-      }
-      const isEnabled = room.localParticipant.isCameraEnabled;
-      await room.localParticipant.setCameraEnabled(!isEnabled);
-    } catch (err) {
-      logError("[Voice] Failed to toggle camera:", err);
-      useUIStore.getState().showToast("Failed to access camera.", "error");
-    } finally {
-      syncParticipantState(room.localParticipant, room);
-    }
-  }, [store, syncParticipantState]);
+        },
+        "Could not change microphone. Check your device and browser permissions.",
+      ),
+    [runControl],
+  );
 
-  // ── Toggle Screen Share ─────────────────────────────────────────────────────
-  const toggleScreenShare = useCallback(async () => {
-    const { room } = store;
-    if (!room) return;
+  const toggleDeafen = useCallback(
+    () =>
+      runControl(
+        "deafen",
+        async (room) => {
+          const { selfState } = useVoiceStore.getState();
+          if (selfState?.server_deaf) return;
+          const deafened = !selfState?.self_deaf;
+          await room.localParticipant.setMetadata(JSON.stringify({ self_deaf: deafened }));
+        },
+        "Could not change audio playback. Please try again.",
+      ),
+    [runControl],
+  );
 
-    try {
-      if (
-        typeof navigator === "undefined" ||
-        !navigator.mediaDevices ||
-        typeof navigator.mediaDevices.getDisplayMedia !== "function"
-      ) {
-        useUIStore
-          .getState()
-          .showToast(
-            "Screen sharing is not supported in this browser or non-secure HTTP context.",
-            "error",
+  const toggleVideo = useCallback(
+    () =>
+      runControl(
+        "camera",
+        async (room) => {
+          if (useVoiceStore.getState().selfState?.server_mute) return;
+          await room.localParticipant.setCameraEnabled(!room.localParticipant.isCameraEnabled);
+        },
+        "Could not change camera. Check your device and browser permissions.",
+      ),
+    [runControl],
+  );
+
+  const toggleScreenShare = useCallback(
+    () =>
+      runControl(
+        "screen",
+        async (room) => {
+          if (useVoiceStore.getState().selfState?.server_mute) return;
+          await room.localParticipant.setScreenShareEnabled(
+            !room.localParticipant.isScreenShareEnabled,
+            { audio: true },
           );
-        return;
-      }
-      const isSharing = room.localParticipant.isScreenShareEnabled;
-      await room.localParticipant.setScreenShareEnabled(!isSharing, { audio: true });
-    } catch (err) {
-      logError("[Voice] Failed to toggle screen share:", err);
-      useUIStore.getState().showToast("Failed to toggle screen share.", "error");
-    } finally {
-      syncParticipantState(room.localParticipant, room);
-    }
-  }, [store, syncParticipantState]);
-
-  // Reactively synchronize local hardware states (microphone) with backend/Zustand states (selfState)
-  useEffect(() => {
-    const room = store.room;
-    if (!room || !store.selfState) return;
-
-    const selfMuted = store.selfState.self_mute || store.selfState.server_mute;
-    const isMicEnabled = room.localParticipant.isMicrophoneEnabled;
-
-    if (selfMuted && isMicEnabled) {
-      room.localParticipant.setMicrophoneEnabled(false).catch((err) => {
-        logError("[Voice] Failed to auto-disable microphone:", err);
-      });
-    } else if (!selfMuted && !isMicEnabled) {
-      room.localParticipant.setMicrophoneEnabled(true).catch((err) => {
-        logError("[Voice] Failed to auto-enable microphone:", err);
-      });
-    }
-  }, [store.room, store.selfState]);
+        },
+        "Could not change screen sharing. Check your browser permissions.",
+      ),
+    [runControl],
+  );
 
   return {
     room: store.room,
     connectionState: store.connectionState,
+    transition: store.transition,
+    pendingControls: store.pendingControls,
     activeChannelId: store.activeChannelId,
     participants: store.participants,
     selfState: store.selfState,

@@ -78,19 +78,21 @@ export default function ChannelPermissionsTab({ channelId }: { channelId: string
 
   return (
     <div className="flex-1 flex flex-col gap-4 min-h-0">
-      <div className="flex items-center justify-between shrink-0 border-b border-border-custom pb-3">
+      <div className="flex items-center justify-between shrink-0 border-b border-border-custom pb-5">
         <div>
-          <h3 className="text-sm font-semibold text-text-primary">Channel Permissions</h3>
-          <p className="text-[11px] text-text-muted mt-0.5">
+          <h3 className="ui-heading">Channel Permissions</h3>
+          <p className="text-xs text-text-muted mt-1.5">
             Override default server permissions for this channel.
           </p>
-        {error && <p className="text-xs text-red-400 mt-1">Unable to load channel permissions.</p>}
+          {error && (
+            <p className="text-xs text-destructive mt-1">Unable to load channel permissions.</p>
+          )}
         </div>
       </div>
 
       <div className="flex-1 flex flex-col md:flex-row gap-4 min-h-0">
         {/* Roles List */}
-        <div className="w-full md:w-44 bg-bg-secondary rounded p-1.5 overflow-x-auto md:overflow-y-auto no-scrollbar flex flex-row md:flex-col gap-1 shrink-0">
+        <div className="w-full md:w-44 rounded-xl border border-border-custom bg-bg-secondary p-2 overflow-x-auto md:overflow-y-auto no-scrollbar flex flex-row md:flex-col gap-1 shrink-0">
           {[...roles]
             .sort((a, b) => b.position - a.position)
             .map((r) => {
@@ -104,15 +106,15 @@ export default function ChannelPermissionsTab({ channelId }: { channelId: string
                 <button
                   key={r.id}
                   onClick={() => setSelectedRoleId(r.id)}
-                  className={`shrink-0 md:w-full flex items-center justify-between px-2 py-1.5 rounded text-xs font-medium text-left transition-colors cursor-pointer border ${
+                  className={`ui-nav-row shrink-0 md:w-full justify-between text-left border ${
                     selectedRoleId === r.id
-                      ? "bg-bg-secondary border-border-custom text-text-primary"
+                      ? "bg-surface-selected border-accent-border/25 text-accent-text"
                       : "border-transparent text-text-secondary hover:bg-bg-secondary/40 hover:text-text-primary"
                   }`}
                 >
                   <span className="truncate">{r.name}</span>
                   {hasOverride && (
-                    <div className="h-1.5 w-1.5 rounded-full bg-indigo-500 shrink-0 ml-2" />
+                    <div className="h-1.5 w-1.5 rounded-full bg-accent shrink-0 ml-2" />
                   )}
                 </button>
               );
@@ -122,9 +124,9 @@ export default function ChannelPermissionsTab({ channelId }: { channelId: string
         {/* Permissions Editor */}
         {selectedRole ? (
           <div className="flex-1 overflow-y-auto pr-1 space-y-4">
-            <div className="bg-bg-secondary rounded p-3">
-              <h4 className="text-xs font-bold text-text-primary mb-3.5 flex items-center gap-1.5 uppercase tracking-wider">
-                <Shield className="h-3.5 w-3.5 text-indigo-400" />
+            <div className="ui-card p-4">
+              <h4 className="text-sm font-semibold text-text-primary mb-4 flex items-center gap-2">
+                <Shield className="h-3.5 w-3.5 text-accent-text" />
                 Permissions for {selectedRole.name}
               </h4>
 
@@ -139,10 +141,8 @@ export default function ChannelPermissionsTab({ channelId }: { channelId: string
                       className="pt-3 first:pt-0 flex flex-col xl:flex-row xl:items-center justify-between gap-4"
                     >
                       <div className="flex flex-col gap-0.5 min-w-0">
-                        <span className="text-xs font-semibold text-text-primary truncate">
-                          {p.name}
-                        </span>
-                        <span className="text-[10px] text-text-muted leading-tight">{p.desc}</span>
+                        <span className="text-sm font-medium text-text-primary">{p.name}</span>
+                        <span className="text-xs leading-relaxed text-text-muted">{p.desc}</span>
                       </div>
 
                       {/* Segmented control style button toggler */}
@@ -151,12 +151,14 @@ export default function ChannelPermissionsTab({ channelId }: { channelId: string
                         <button
                           disabled={editingDisabled}
                           onClick={() => handleToggle(p.bit, "deny")}
-                          className={`p-1 rounded transition-colors cursor-pointer border ${
+                          className={`size-9 flex items-center justify-center rounded-md transition-colors cursor-pointer border disabled:opacity-50 ${
                             isDenied
-                              ? "bg-red-500/20 text-red-400 border-red-500/30"
+                              ? "bg-destructive/20 text-destructive border-destructive/30"
                               : "border-transparent text-text-muted hover:text-text-primary hover:bg-bg-secondary"
                           }`}
                           title="Deny"
+                          aria-label={`Deny ${p.name}`}
+                          aria-pressed={isDenied}
                         >
                           <X className="h-3.5 w-3.5" />
                         </button>
@@ -165,12 +167,14 @@ export default function ChannelPermissionsTab({ channelId }: { channelId: string
                         <button
                           disabled={editingDisabled}
                           onClick={() => handleToggle(p.bit, "default")}
-                          className={`p-1 rounded transition-colors cursor-pointer border ${
+                          className={`size-9 flex items-center justify-center rounded-md transition-colors cursor-pointer border disabled:opacity-50 ${
                             !isAllowed && !isDenied
                               ? "bg-bg-secondary text-text-primary border-border-custom shadow-sm"
                               : "border-transparent text-text-muted hover:text-text-primary hover:bg-bg-secondary"
                           }`}
                           title="Inherit (Default)"
+                          aria-label={`Inherit ${p.name}`}
+                          aria-pressed={!isAllowed && !isDenied}
                         >
                           <Minus className="h-3.5 w-3.5" />
                         </button>
@@ -179,12 +183,14 @@ export default function ChannelPermissionsTab({ channelId }: { channelId: string
                         <button
                           disabled={editingDisabled}
                           onClick={() => handleToggle(p.bit, "allow")}
-                          className={`p-1 rounded transition-colors cursor-pointer border ${
+                          className={`size-9 flex items-center justify-center rounded-md transition-colors cursor-pointer border disabled:opacity-50 ${
                             isAllowed
-                              ? "bg-green-500/20 text-green-400 border-green-500/30"
+                              ? "bg-success/20 text-success border-success/30"
                               : "border-transparent text-text-muted hover:text-text-primary hover:bg-bg-secondary"
                           }`}
                           title="Allow"
+                          aria-label={`Allow ${p.name}`}
+                          aria-pressed={isAllowed}
                         >
                           <Check className="h-3.5 w-3.5" />
                         </button>

@@ -13,6 +13,7 @@ import { useGuildStore } from "../../store/guild-store";
 
 interface MessageContentProps {
   msg: Message;
+  grouped: boolean;
 }
 
 // Parses message content and replaces <@user_id> with styled mention pills
@@ -40,7 +41,7 @@ function renderContentWithMentions(
     parts.push(
       <span
         key={`mention-${match.index}`}
-        className="inline-flex items-center px-1 py-0.5 rounded bg-indigo-500/20 text-indigo-400 font-medium text-[13px] cursor-pointer hover:bg-indigo-500/30 transition-colors"
+        className="rounded bg-accent/20 px-1 text-accent-text font-medium"
         title={member ? `@${member.username}` : `User ID: ${userId}`}
       >
         @{displayName}
@@ -58,7 +59,7 @@ function renderContentWithMentions(
   return parts.length > 0 ? parts : [content];
 }
 
-export default function MessageContent({ msg }: MessageContentProps) {
+export default function MessageContent({ msg, grouped }: MessageContentProps) {
   const { activeGuildId } = useGuildStore();
   const { members } = useMembers(activeGuildId || undefined);
 
@@ -88,10 +89,13 @@ export default function MessageContent({ msg }: MessageContentProps) {
   const hasMentions = msg.content && /<@\d+>/.test(msg.content);
 
   return (
-    <div className="flex flex-col gap-2 mt-1">
+    <div className="flex min-w-0 flex-col gap-2">
       {msg.content && (
-        <p className="text-text-secondary text-sm select-text whitespace-pre-wrap leading-relaxed break-words">
+        <p className="max-w-[76ch] text-text-primary text-sm select-text whitespace-pre-wrap leading-[1.55] [overflow-wrap:anywhere]">
           {hasMentions ? renderContentWithMentions(msg.content, memberMap) : msg.content}
+          {grouped && msg.edited_at && (
+            <span className="ml-1.5 text-xs text-text-muted">(edited)</span>
+          )}
         </p>
       )}
 
@@ -121,7 +125,7 @@ function AttachmentRenderer({
   const isVideo = attachment.mime_type.startsWith("video/");
 
   return (
-    <div className="max-w-[400px]">
+    <div className="min-w-0 max-w-full sm:max-w-[min(100%,400px)]">
       {isImage || isVideo ? (
         <MediaAttachment attachment={attachment} isVideo={isVideo} channelId={channelId} />
       ) : (
@@ -210,8 +214,8 @@ function FileAttachment({ attachment, channelId }: { attachment: Attachment; cha
 
   return (
     <div className="flex items-center gap-3 p-3 bg-bg-tertiary border border-border-custom rounded-lg max-w-[300px]">
-      <div className="p-2 bg-indigo-500/10 rounded-md">
-        <File className="w-6 h-6 text-indigo-400" />
+      <div className="p-2 bg-accent/10 rounded-md">
+        <File className="w-6 h-6 text-accent-text" />
       </div>
       <div className="flex-1 min-w-0">
         <div

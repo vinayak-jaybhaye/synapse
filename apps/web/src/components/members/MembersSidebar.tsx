@@ -1,4 +1,3 @@
-/* eslint-disable @next/next/no-img-element */
 "use client";
 
 import { Member } from "../../types";
@@ -9,10 +8,11 @@ import { useMembers } from "../../services/query/useMembers";
 import { useRoles } from "../../services/query/useRoles";
 import { useGuilds } from "../../services/query/useGuilds";
 import { useAuthStore } from "../../store/auth-store";
-import { Crown, VolumeX, Shield, Loader2, X } from "lucide-react";
+import { Crown, VolumeX, Shield, Loader2, X, Users } from "lucide-react";
 import UserProfilePopover from "../../features/profile/components/UserProfilePopover";
 import MemberContextMenu from "./MemberContextMenu";
-import { getMediaUrl } from "../../lib/media";
+import Avatar from "../ui/Avatar";
+import { IconButton } from "../ui/Button";
 import { usePresenceStore } from "../../store/presence-store";
 import { gateway } from "../../features/realtime/gateway";
 
@@ -137,71 +137,61 @@ export default function MembersSidebar({ onClose }: MembersSidebarProps = {}) {
     const isOwner = m.user_id === activeGuild.owner_id;
     return (
       <UserProfilePopover key={m.user_id} userId={m.user_id} side="left" align="start">
-        <div
-          onContextMenu={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            setContextMenu({
-              x: e.clientX,
-              y: e.clientY,
-              member: m,
-            });
+        <button
+          type="button"
+          onContextMenu={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            setContextMenu({ x: event.clientX, y: event.clientY, member: m });
           }}
-          className="flex items-center gap-2.5 px-2 py-1.5 rounded-lg hover:bg-bg-secondary/60 cursor-pointer transition-colors w-full group"
+          className="ui-nav-row py-1.5 text-left group"
         >
-          <div className="relative shrink-0 h-8 w-8 rounded-full bg-indigo-500 flex items-center justify-center font-bold text-white text-xs select-none overflow-hidden">
-            {m.avatar_key ? (
-              <img
-                src={getMediaUrl(m.avatar_key)}
-                alt={m.username}
-                className="w-full h-full object-cover"
-              />
-            ) : (
-              m.username.substring(0, 2).toUpperCase()
-            )}
-            {isOnline(m.user_id) ? (
-              <div className="absolute bottom-0 right-0 h-2.5 w-2.5 bg-emerald-500 border-[2px] border-bg-primary rounded-full z-10" />
-            ) : (
-              <div className="absolute bottom-0 right-0 h-2.5 w-2.5 bg-gray-500 border-[2px] border-bg-primary rounded-full z-10" />
-            )}
-          </div>
-
+          <Avatar
+            id={m.user_id}
+            name={m.nickname || m.display_name || m.username}
+            mediaKey={m.avatar_key}
+            status={isOnline(m.user_id) ? "online" : "offline"}
+            className="size-9"
+          />
           <div className="flex flex-col min-w-0">
             <span
               style={{ color: roleColor || "inherit" }}
-              className="text-xs font-semibold text-text-secondary group-hover:text-text-primary truncate flex items-center gap-1.5"
+              className="text-sm font-medium text-text-primary truncate flex items-center gap-1.5"
             >
-              <span>{m.nickname || m.display_name || m.username}</span>
+              <span className="truncate">{m.nickname || m.display_name || m.username}</span>
               {isOwner && (
                 <span title="Server Owner">
-                  <Crown className="h-3.5 w-3.5 text-amber-500 shrink-0" />
+                  <Crown className="h-3.5 w-3.5 text-warning shrink-0" />
                 </span>
               )}
             </span>
-            <span className="text-[10px] text-text-muted truncate">@{m.username}</span>
+            <span className="text-xs text-text-muted truncate">@{m.username}</span>
           </div>
 
-          {m.is_muted && <VolumeX className="h-3 w-3 text-red-400 shrink-0 ml-auto" />}
-        </div>
+          {m.is_muted && <VolumeX className="h-3 w-3 text-destructive shrink-0 ml-auto" />}
+        </button>
       </UserProfilePopover>
     );
   };
 
   return (
     <div className="flex-1 flex flex-col h-full bg-bg-secondary overflow-hidden">
-      {onClose && (
-        <div className="h-12 border-b border-border-custom px-4 flex items-center justify-between shrink-0 shadow-sm bg-bg-secondary">
-          <span className="font-bold text-text-primary text-sm">Server Members</span>
-          <button
-            onClick={onClose}
-            className="p-1 hover:bg-white/10 rounded text-text-secondary hover:text-text-primary transition-colors cursor-pointer"
-            title="Close Sidebar"
-          >
-            <X className="h-5 w-5" />
-          </button>
+      <header className="ui-panel-header justify-between px-3">
+        <div className="flex min-w-0 items-center gap-2">
+          <Users className="size-4 text-text-muted" />
+          <h2 className="text-sm font-semibold">Members</h2>
+          <span className="rounded-md bg-bg-tertiary px-1.5 py-0.5 text-xs text-text-muted">
+            {members.length}
+            {hasNextPage ? "+" : ""}
+          </span>
         </div>
-      )}
-      <div className="flex-1 p-3 space-y-4 overflow-y-auto">
+        {onClose && (
+          <IconButton label="Close members" onClick={onClose}>
+            <X className="size-5" />
+          </IconButton>
+        )}
+      </header>
+      <div className="flex-1 p-2.5 space-y-5 overflow-y-auto">
         {/* Group by Roles */}
         {sortedRoles.map((role) => {
           const roleMembers = groupedMembers[role.id] || [];
@@ -213,7 +203,7 @@ export default function MembersSidebar({ onClose }: MembersSidebarProps = {}) {
             <div key={role.id} className="space-y-1">
               <h3
                 style={{ color: roleColor }}
-                className="text-xxs font-bold uppercase tracking-wider px-2 flex items-center gap-1.5 select-none"
+                className="text-xs font-semibold px-2 flex items-center gap-1.5 select-none"
               >
                 <Shield className="h-3 w-3" />
                 <span>
@@ -230,7 +220,7 @@ export default function MembersSidebar({ onClose }: MembersSidebarProps = {}) {
         {/* Group "Online" (no roles or default only) */}
         {onlineMembers.length > 0 && (
           <div className="space-y-1">
-            <h3 className="text-text-muted text-xxs font-bold uppercase tracking-wider px-2 select-none">
+            <h3 className="text-text-muted text-xs font-semibold px-2 select-none">
               Online — {onlineMembers.length}
             </h3>
             <div className="space-y-0.5">{onlineMembers.map((m) => renderMember(m))}</div>
@@ -238,18 +228,18 @@ export default function MembersSidebar({ onClose }: MembersSidebarProps = {}) {
         )}
 
         {infiniteError && (
-          <div className="text-red-500 text-xs p-2">Error: {(infiniteError as Error).message}</div>
+          <div className="text-destructive text-xs p-2">
+            Error: {(infiniteError as Error).message}
+          </div>
         )}
 
         {/* Group Offline */}
         {offlineMembers.length > 0 && (
           <div className="space-y-1">
-            <h3 className="text-text-muted text-xxs font-bold uppercase tracking-wider px-2 select-none">
+            <h3 className="text-text-muted text-xs font-semibold px-2 select-none">
               Offline — {offlineMembers.length}
             </h3>
-            <div className="space-y-0.5 opacity-50">
-              {offlineMembers.map((m) => renderMember(m))}
-            </div>
+            <div className="space-y-0.5">{offlineMembers.map((m) => renderMember(m))}</div>
           </div>
         )}
 
@@ -257,7 +247,7 @@ export default function MembersSidebar({ onClose }: MembersSidebarProps = {}) {
         {hasNextPage && (
           <div ref={observerRef} className="h-8 flex items-center justify-center py-2">
             {isFetchingNextPage ? (
-              <Loader2 className="h-5 w-5 text-indigo-500 animate-spin" />
+              <Loader2 className="h-5 w-5 text-accent-text animate-spin" />
             ) : null}
           </div>
         )}
@@ -268,7 +258,7 @@ export default function MembersSidebar({ onClose }: MembersSidebarProps = {}) {
 
         {infiniteIsLoading && (
           <div className="flex justify-center py-8">
-            <Loader2 className="h-6 w-6 text-indigo-500 animate-spin" />
+            <Loader2 className="h-6 w-6 text-accent-text animate-spin" />
           </div>
         )}
         {contextMenu && (

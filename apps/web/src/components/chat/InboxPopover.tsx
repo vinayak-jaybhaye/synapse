@@ -1,6 +1,9 @@
 "use client";
 
-import React, { useEffect, useRef } from "react";
+import type { RefObject } from "react";
+import * as Popover from "@radix-ui/react-popover";
+import { Button } from "../ui/Button";
+import EmptyState from "../ui/EmptyState";
 import {
   useInbox,
   useMarkRead,
@@ -40,21 +43,21 @@ function timeAgo(dateString: string) {
 interface InboxPopoverProps {
   open: boolean;
   onClose: () => void;
-  anchorRef: React.RefObject<HTMLButtonElement | null>;
+  anchorRef: RefObject<HTMLButtonElement | null>;
 }
 
 const getNotificationIcon = (type: number) => {
   switch (type) {
     case 1: // Mention
-      return <AtSign className="h-4 w-4 text-indigo-500" />;
+      return <AtSign className="h-4 w-4 text-accent-text" />;
     case 2: // Reply
-      return <MessageSquare className="h-4 w-4 text-blue-500" />;
+      return <MessageSquare className="h-4 w-4 text-info" />;
     case 3: // Reaction
-      return <Heart className="h-4 w-4 text-red-500" />;
+      return <Heart className="h-4 w-4 text-destructive" />;
     case 4: // Friend Request
-      return <UserPlus className="h-4 w-4 text-green-500" />;
+      return <UserPlus className="h-4 w-4 text-success" />;
     case 5: // Friend Accepted
-      return <Users className="h-4 w-4 text-emerald-500" />;
+      return <Users className="h-4 w-4 text-success" />;
     default:
       return <Bell className="h-4 w-4 text-text-muted" />;
   }
@@ -86,114 +89,96 @@ const getNotificationText = (notif: NotificationModel): string => {
 };
 
 export default function InboxPopover({ open, onClose, anchorRef }: InboxPopoverProps) {
-  const popoverRef = useRef<HTMLDivElement>(null);
-
   const { data: inbox, isLoading } = useInbox();
   const { mutate: markRead } = useMarkRead();
   const { mutate: markAllRead } = useMarkAllRead();
   const { mutate: deleteNotif } = useDeleteNotification();
 
-  // Click outside and ESC key listener
-  useEffect(() => {
-    if (!open) return;
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-
-    const handleClickOutside = (e: MouseEvent) => {
-      if (anchorRef.current && anchorRef.current.contains(e.target as Node)) {
-        return;
-      }
-      if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
-        onClose();
-      }
-    };
-
-    window.addEventListener("keydown", handleKeyDown);
-    document.addEventListener("mousedown", handleClickOutside);
-
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-      document.removeEventListener("mousedown", handleClickOutside);
-    };
-  }, [open, onClose, anchorRef]);
-
-  if (!open) return null;
-
   return (
-    <div
-      ref={popoverRef}
-      className="absolute right-4 top-14 w-96 max-h-[500px] z-50 shadow-2xl animate-fadeIn bg-bg-secondary/95 backdrop-blur-md rounded-xl border border-border-custom overflow-hidden flex flex-col"
-      role="dialog"
-      aria-label="Notification Inbox"
+    <Popover.Root
+      open={open}
+      onOpenChange={(value) => {
+        if (!value) onClose();
+      }}
     >
-      <div className="flex items-center justify-between p-4 border-b border-border-custom shrink-0">
-        <h3 className="font-bold text-text-primary text-lg">Inbox</h3>
-        <div className="flex gap-2">
-          <button
-            onClick={() => markAllRead()}
-            className="p-1.5 text-text-muted hover:text-text-primary hover:bg-bg-tertiary rounded-md transition-colors"
-            title="Mark all as read"
-          >
-            <Check className="h-4 w-4" />
-          </button>
-        </div>
-      </div>
-
-      <div className="flex-1 overflow-y-auto min-h-[100px] max-h-[400px]">
-        {isLoading ? (
-          <div className="flex justify-center items-center h-32">
-            <Loader2 className="h-6 w-6 text-indigo-500 animate-spin" />
+      <Popover.Anchor virtualRef={anchorRef as RefObject<HTMLButtonElement>} />
+      <Popover.Portal>
+        <Popover.Content
+          align="end"
+          side="bottom"
+          sideOffset={8}
+          collisionPadding={12}
+          className="z-[70] flex w-[min(380px,calc(100vw-24px))] max-h-[min(500px,var(--radix-popover-content-available-height))] flex-col overflow-hidden rounded-xl border border-border-custom bg-bg-elevated shadow-lg"
+          aria-label="Notification inbox"
+          onInteractOutside={(event) => {
+            if (anchorRef.current?.contains(event.target as Node)) event.preventDefault();
+          }}
+        >
+          <div className="flex items-center justify-between p-4 border-b border-border-custom shrink-0">
+            <h3 className="ui-heading">Inbox</h3>
+            <div className="flex gap-2">
+              <Button variant="ghost" compact onClick={() => markAllRead()}>
+                <Check className="size-4" /> Mark all read
+              </Button>
+            </div>
           </div>
-        ) : !inbox || inbox.length === 0 ? (
-          <div className="flex flex-col items-center justify-center p-8 text-center text-text-muted">
-            <Bell className="h-10 w-10 mb-3 opacity-20" />
-            <p className="text-sm font-medium">You&apos;re all caught up!</p>
-            <p className="text-xs mt-1">No new notifications</p>
-          </div>
-        ) : (
-          <div className="flex flex-col">
-            {inbox.map((notif: NotificationModel) => (
-              <div
-                key={notif.id}
-                className={`flex gap-3 p-3 border-b border-border-custom/50 hover:bg-bg-tertiary transition-colors cursor-pointer group ${
-                  !notif.is_read ? "bg-indigo-500/10" : ""
-                }`}
-                onClick={() => {
-                  if (!notif.is_read) markRead(notif.id);
-                  // Optionally navigate based on notif.reference_type and notif.reference_id
-                  // onClose();
-                }}
-              >
-                <div className="shrink-0 mt-1">{getNotificationIcon(notif.type)}</div>
 
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-start justify-between gap-2">
-                    <p
-                      className={`text-sm ${!notif.is_read ? "font-semibold text-text-primary" : "text-text-secondary"}`}
-                    >
-                      {getNotificationText(notif)}
-                    </p>
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        deleteNotif(notif.id);
-                      }}
-                      className="shrink-0 p-1 rounded-md text-text-muted opacity-0 group-hover:opacity-100 hover:text-red-500 hover:bg-bg-secondary transition-all"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </button>
-                  </div>
-                  <span className="text-xs text-text-muted mt-1 block">
-                    {timeAgo(notif.created_at)}
-                  </span>
-                </div>
+          <div className="flex-1 overflow-y-auto min-h-[100px] max-h-[400px]">
+            {isLoading ? (
+              <div className="flex justify-center items-center h-32">
+                <Loader2 className="h-6 w-6 text-accent-text animate-spin" />
               </div>
-            ))}
+            ) : !inbox || inbox.length === 0 ? (
+              <EmptyState
+                icon={Bell}
+                title="You’re all caught up"
+                description="New notifications will appear here."
+                className="py-8"
+              />
+            ) : (
+              <div className="flex flex-col">
+                {inbox.map((notif: NotificationModel) => (
+                  <div
+                    key={notif.id}
+                    className={`flex gap-3 p-3 border-b border-border-custom/50 hover:bg-bg-tertiary transition-colors cursor-pointer group ${
+                      !notif.is_read ? "bg-accent/10" : ""
+                    }`}
+                    onClick={() => {
+                      if (!notif.is_read) markRead(notif.id);
+                      // Optionally navigate based on notif.reference_type and notif.reference_id
+                      // onClose();
+                    }}
+                  >
+                    <div className="shrink-0 mt-1">{getNotificationIcon(notif.type)}</div>
+
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-start justify-between gap-2">
+                        <p
+                          className={`text-sm ${!notif.is_read ? "font-semibold text-text-primary" : "text-text-secondary"}`}
+                        >
+                          {getNotificationText(notif)}
+                        </p>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            deleteNotif(notif.id);
+                          }}
+                          className="ui-icon-button size-8 text-destructive hover:text-destructive"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
+                      <span className="text-xs text-text-muted mt-1 block">
+                        {timeAgo(notif.created_at)}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
-        )}
-      </div>
-    </div>
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
   );
 }

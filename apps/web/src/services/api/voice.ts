@@ -2,12 +2,16 @@ import { api } from "../../lib/api";
 import { JoinVoiceResponse, VoiceState } from "../../features/voice/types";
 
 export async function joinVoiceChannel(channelId: string): Promise<JoinVoiceResponse> {
-  const res = await api.post<JoinVoiceResponse>(`/channels/${channelId}/voice/join`, {});
+  const res = await api.post<JoinVoiceResponse>(
+    `/channels/${channelId}/voice/join`,
+    {},
+    { timeout: 15000 },
+  );
   return res.data;
 }
 
 export async function leaveVoiceChannel(channelId: string): Promise<void> {
-  await api.delete(`/channels/${channelId}/voice/leave`);
+  await api.delete(`/channels/${channelId}/voice/leave`, { timeout: 15000 });
 }
 
 export async function getChannelVoiceStates(channelId: string): Promise<VoiceState[]> {

@@ -60,10 +60,6 @@ interface UIState {
   messageDensity: MessageDensity;
   setMessageDensity: (density: MessageDensity) => void;
 
-  // Drafts
-  drafts: Record<string, string>;
-  setDraft: (channelId: string, text: string) => void;
-
   // Toast notifications
   toast: { message: string; type: "info" | "error" | "success"; id: number } | null;
   showToast: (message: string, type?: "info" | "error" | "success") => void;
@@ -141,14 +137,14 @@ export const useUIStore = create<UIState>((set) => {
     mobileMembersOpen: false,
     setMobileMembersOpen: (open) => set({ mobileMembersOpen: open }),
 
-    channelSidebarWidth: getLocalStorageNumber("synapse_channel_sidebar_width", 240),
+    channelSidebarWidth: getLocalStorageNumber("synapse_channel_sidebar_width", 256),
     setChannelSidebarWidth: (width) => {
       if (typeof window !== "undefined") {
         localStorage.setItem("synapse_channel_sidebar_width", String(width));
       }
       set({ channelSidebarWidth: width });
     },
-    membersSidebarWidth: getLocalStorageNumber("synapse_members_sidebar_width", 240),
+    membersSidebarWidth: getLocalStorageNumber("synapse_members_sidebar_width", 256),
     setMembersSidebarWidth: (width) => {
       if (typeof window !== "undefined") {
         localStorage.setItem("synapse_members_sidebar_width", String(width));
@@ -184,12 +180,6 @@ export const useUIStore = create<UIState>((set) => {
       }
       set({ messageDensity: density });
     },
-
-    drafts: {},
-    setDraft: (channelId, text) =>
-      set((state) => ({
-        drafts: { ...state.drafts, [channelId]: text },
-      })),
 
     toast: null,
     showToast: (message, type = "info") => set({ toast: { message, type, id: Date.now() } }),

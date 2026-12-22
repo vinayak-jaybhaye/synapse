@@ -41,31 +41,31 @@ export default function AuditLogTab() {
         return {
           label: "Updated Guild",
           icon: Shield,
-          color: "text-amber-400 bg-amber-500/10 border-amber-500/30",
+          color: "text-warning bg-warning/10 border-warning/30",
         };
       case AuditAction.ChannelCreate:
         return {
           label: "Created Channel",
           icon: Hash,
-          color: "text-emerald-400 bg-emerald-500/10 border-emerald-500/30",
+          color: "text-success bg-success/10 border-success/30",
         };
       case AuditAction.ChannelUpdate:
         return {
           label: "Updated Channel",
           icon: Hash,
-          color: "text-amber-400 bg-amber-500/10 border-amber-500/30",
+          color: "text-warning bg-warning/10 border-warning/30",
         };
       case AuditAction.ChannelDelete:
         return {
           label: "Deleted Channel",
           icon: Hash,
-          color: "text-rose-400 bg-rose-500/10 border-rose-500/30",
+          color: "text-destructive bg-destructive/10 border-destructive/30",
         };
       case AuditAction.ChannelMove:
         return {
           label: "Moved Channel",
           icon: Hash,
-          color: "text-blue-400 bg-blue-500/10 border-blue-500/30",
+          color: "text-info bg-info/10 border-info/30",
         };
       case AuditAction.ChannelPermissionCreate:
       case AuditAction.ChannelPermissionUpdate:
@@ -73,97 +73,97 @@ export default function AuditLogTab() {
         return {
           label: "Channel Override",
           icon: Shield,
-          color: "text-violet-400 bg-violet-500/10 border-violet-500/30",
+          color: "text-accent-text bg-accent/10 border-accent-border/30",
         };
       case AuditAction.RoleCreate:
         return {
           label: "Created Role",
           icon: Tag,
-          color: "text-emerald-400 bg-emerald-500/10 border-emerald-500/30",
+          color: "text-success bg-success/10 border-success/30",
         };
       case AuditAction.RoleUpdate:
         return {
           label: "Updated Role",
           icon: Tag,
-          color: "text-amber-400 bg-amber-500/10 border-amber-500/30",
+          color: "text-warning bg-warning/10 border-warning/30",
         };
       case AuditAction.RoleDelete:
         return {
           label: "Deleted Role",
           icon: Tag,
-          color: "text-rose-400 bg-rose-500/10 border-rose-500/30",
+          color: "text-destructive bg-destructive/10 border-destructive/30",
         };
       case AuditAction.MemberKick:
         return {
           label: "Kicked Member",
           icon: UserX,
-          color: "text-orange-400 bg-orange-500/10 border-orange-500/30",
+          color: "text-warning bg-warning/10 border-warning/30",
         };
       case AuditAction.MemberBan:
         return {
           label: "Banned Member",
           icon: UserX,
-          color: "text-rose-500 bg-rose-500/10 border-rose-500/30",
+          color: "text-destructive bg-destructive/10 border-destructive/30",
         };
       case AuditAction.MemberUnban:
         return {
           label: "Unbanned Member",
           icon: UserCheck,
-          color: "text-emerald-400 bg-emerald-500/10 border-emerald-500/30",
+          color: "text-success bg-success/10 border-success/30",
         };
       case AuditAction.MemberNickUpdate:
         return {
           label: "Updated Nickname",
           icon: User,
-          color: "text-blue-400 bg-blue-500/10 border-blue-500/30",
+          color: "text-info bg-info/10 border-info/30",
         };
       case AuditAction.MemberRoleAdd:
         return {
           label: "Added Role to Member",
           icon: Shield,
-          color: "text-emerald-400 bg-emerald-500/10 border-emerald-500/30",
+          color: "text-success bg-success/10 border-success/30",
         };
       case AuditAction.MemberRoleRemove:
         return {
           label: "Removed Role from Member",
           icon: Shield,
-          color: "text-rose-400 bg-rose-500/10 border-rose-500/30",
+          color: "text-destructive bg-destructive/10 border-destructive/30",
         };
       case AuditAction.MemberAdd:
         return {
           label: "Member Joined Server",
           icon: UserCheck,
-          color: "text-emerald-400 bg-emerald-500/10 border-emerald-500/30",
+          color: "text-success bg-success/10 border-success/30",
         };
       case AuditAction.MemberLeave:
         return {
           label: "Member Left Server",
           icon: UserX,
-          color: "text-zinc-400 bg-zinc-500/10 border-zinc-500/30",
+          color: "text-text-muted bg-bg-tertiary/10 border-border-custom/30",
         };
       case AuditAction.MessageDelete:
         return {
           label: "Deleted Message",
           icon: MessageSquare,
-          color: "text-rose-400 bg-rose-500/10 border-rose-500/30",
+          color: "text-destructive bg-destructive/10 border-destructive/30",
         };
       case AuditAction.VoiceDisconnect:
         return {
           label: "Disconnected Voice",
           icon: Volume2,
-          color: "text-amber-400 bg-amber-500/10 border-amber-500/30",
+          color: "text-warning bg-warning/10 border-warning/30",
         };
       case AuditAction.VoiceMove:
         return {
           label: "Moved Voice Member",
           icon: Volume2,
-          color: "text-blue-400 bg-blue-500/10 border-blue-500/30",
+          color: "text-info bg-info/10 border-info/30",
         };
       case AuditAction.InviteCreate:
         return {
           label: "Created Invite",
           icon: FileText,
-          color: "text-indigo-400 bg-indigo-500/10 border-indigo-500/30",
+          color: "text-accent-text bg-accent/10 border-accent-border/30",
         };
       default:
         return {
@@ -196,7 +196,7 @@ export default function AuditLogTab() {
       <div className="flex items-center justify-between pb-4 border-b border-border-custom shrink-0">
         <div>
           <h2 className="text-lg font-bold text-text-primary flex items-center gap-2">
-            <FileText className="h-5 w-5 text-indigo-400" />
+            <FileText className="h-5 w-5 text-accent-text" />
             Audit Log
           </h2>
           <p className="text-xs text-text-secondary mt-0.5">
@@ -225,7 +225,7 @@ export default function AuditLogTab() {
             const val = e.target.value;
             setSelectedAction(val === "" ? undefined : parseInt(val, 10));
           }}
-          className="bg-bg-secondary border border-border-custom rounded px-2.5 py-1 text-xs text-text-primary focus:outline-none focus:border-indigo-500 cursor-pointer"
+          className="ui-input"
         >
           <option value="">All Actions</option>
           <option value={AuditAction.GuildUpdate}>Guild Update</option>
@@ -253,11 +253,11 @@ export default function AuditLogTab() {
       <div className="flex-1 overflow-y-auto pt-3 space-y-2.5 pr-1">
         {isLoading ? (
           <div className="flex flex-col gap-2 py-8 items-center justify-center text-text-muted">
-            <RefreshCw className="h-6 w-6 animate-spin text-indigo-400" />
+            <RefreshCw className="h-6 w-6 animate-spin text-accent-text" />
             <span className="text-xs">Loading audit logs...</span>
           </div>
         ) : isError ? (
-          <div className="p-4 bg-rose-500/10 border border-rose-500/30 rounded text-xs text-rose-400 text-center">
+          <div className="p-4 bg-destructive/10 border border-destructive/30 rounded text-xs text-destructive text-center">
             Failed to load audit logs. Verify you have administrator permissions.
           </div>
         ) : auditLogs.length === 0 ? (
@@ -299,21 +299,21 @@ export default function AuditLogTab() {
                         </span>
 
                         <span
-                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold border ${actionInfo.color}`}
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-semibold border ${actionInfo.color}`}
                         >
                           <ActionIcon className="h-3 w-3" />
                           <span>{actionInfo.label}</span>
                         </span>
 
                         {entry.target?.display && (
-                          <span className="font-semibold text-text-secondary bg-bg-secondary px-1.5 py-0.5 rounded border border-border-custom text-[11px]">
+                          <span className="font-semibold text-text-secondary bg-bg-secondary px-1.5 py-0.5 rounded border border-border-custom text-xs">
                             {entry.target.display}
                           </span>
                         )}
                       </div>
 
                       {/* Timestamp & Snowflake ID */}
-                      <div className="flex items-center gap-2 mt-1 text-[11px] text-text-muted">
+                      <div className="flex items-center gap-2 mt-1 text-xs text-text-muted">
                         <span className="flex items-center gap-1">
                           <Clock className="h-3 w-3" />
                           {formatDate(entry.created_at)}
@@ -354,17 +354,15 @@ export default function AuditLogTab() {
                     {/* Field Changes Table */}
                     {entry.changes && Object.keys(entry.changes).length > 0 && (
                       <div className="bg-bg-secondary/50 border border-border-custom rounded p-2.5 space-y-1.5">
-                        <div className="text-[11px] font-bold uppercase tracking-wider text-text-muted mb-1">
-                          Changes
-                        </div>
+                        <div className="text-xs font-semibold text-text-muted mb-1">Changes</div>
                         {Object.entries(entry.changes).map(([field, val]) => (
                           <div key={field} className="flex items-center gap-2 text-xs font-mono">
-                            <span className="text-indigo-400 font-semibold">{field}:</span>
-                            <span className="bg-rose-500/10 text-rose-300 border border-rose-500/20 px-1.5 py-0.5 rounded text-[11px] line-through">
+                            <span className="text-accent-text font-semibold">{field}:</span>
+                            <span className="bg-destructive/10 text-destructive border border-destructive/20 px-1.5 py-0.5 rounded text-xs line-through">
                               {JSON.stringify(val.old)}
                             </span>
                             <span className="text-text-muted">→</span>
-                            <span className="bg-emerald-500/10 text-emerald-300 border border-emerald-500/20 px-1.5 py-0.5 rounded text-[11px]">
+                            <span className="bg-success/10 text-success border border-success/20 px-1.5 py-0.5 rounded text-xs">
                               {JSON.stringify(val.new)}
                             </span>
                           </div>
@@ -375,9 +373,7 @@ export default function AuditLogTab() {
                     {/* Metadata */}
                     {entry.metadata && Object.keys(entry.metadata).length > 0 && (
                       <div className="bg-bg-secondary/50 border border-border-custom rounded p-2.5">
-                        <div className="text-[11px] font-bold uppercase tracking-wider text-text-muted mb-1">
-                          Metadata
-                        </div>
+                        <div className="text-xs font-semibold text-text-muted mb-1">Metadata</div>
                         <div className="grid grid-cols-2 gap-1.5 text-xs font-mono">
                           {Object.entries(entry.metadata).map(([k, v]) => (
                             <div key={k} className="flex items-center gap-1.5 text-text-secondary">

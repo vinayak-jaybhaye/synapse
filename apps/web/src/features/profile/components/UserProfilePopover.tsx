@@ -40,7 +40,8 @@ export default function UserProfilePopover({
           side={isMobile ? "bottom" : side}
           align={isMobile ? "center" : align}
           sideOffset={8}
-          className="z-50 outline-none radix-state-open:animate-in radix-state-closed:animate-out radix-state-closed:fade-out-0 radix-state-open:fade-in-0 radix-state-closed:zoom-out-95 radix-state-open:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2"
+          className="z-[70] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto rounded-xl outline-none shadow-lg"
+          aria-label="User profile"
           collisionPadding={isMobile ? 16 : 10}
         >
           {isLoading || !profile ? (

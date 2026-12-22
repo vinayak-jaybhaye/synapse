@@ -1,8 +1,8 @@
-/* eslint-disable @next/next/no-img-element */
 "use client";
 
 import { logError } from "@/lib/logging";
-import React, { useEffect, useState, useRef, useCallback } from "react";
+import React, { useEffect, useState, useCallback } from "react";
+import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import {
   Mic,
   MicOff,
@@ -16,10 +16,17 @@ import {
   Signal,
   SignalHigh,
   SignalMedium,
+  MoreHorizontal,
+  Maximize2,
+  Minimize2,
+  Loader2,
 } from "lucide-react";
 import { ConnectionQuality } from "livekit-client";
 import { VoiceParticipant } from "../../features/voice/types";
-import { getMediaUrl } from "../../lib/media";
+import Avatar from "../ui/Avatar";
+import { IconButton } from "../ui/Button";
+import { cn } from "../../lib/utils";
+import { useUIStore } from "../../store/ui-store";
 import { modServerMute, modServerDeafen, modDisconnect } from "../../services/api/voice";
 import { useAuthStore } from "../../store/auth-store";
 import { useVoiceStore } from "../../features/voice/voiceStore";
@@ -42,30 +49,6 @@ interface ParticipantTileProps {
   type?: "camera" | "screenshare";
 }
 
-const PRESET_BACKGROUNDS = [
-  "bg-[#ff6b6b]", // Coral Red
-  "bg-[#f06595]", // Soft Pink
-  "bg-[#cc5de8]", // Soft Purple
-  "bg-[#845ef7]", // Deep Lavender
-  "bg-[#5c7cfa]", // Indigo
-  "bg-[#7289da]", // Blurple
-  "bg-[#22b8cf]", // Cyan/Teal
-  "bg-[#20c997]", // Emerald Mint
-  "bg-[#51cf66]", // Soft Green
-  "bg-[#fcc419]", // Amber Yellow
-  "bg-[#ff922b]", // Warm Orange
-  "bg-[#868e96]", // Cool Slate Gray
-];
-
-const getTileBgClass = (userId: string) => {
-  let hash = 0;
-  for (let i = 0; i < userId.length; i++) {
-    hash = userId.charCodeAt(i) + ((hash << 5) - hash);
-  }
-  const index = Math.abs(hash) % PRESET_BACKGROUNDS.length;
-  return PRESET_BACKGROUNDS[index];
-};
-
 export default function ParticipantTile({
   participant,
   channelId,
@@ -80,7 +63,7 @@ export default function ParticipantTile({
   type = "camera",
 }: ParticipantTileProps) {
   const { user } = useAuthStore();
-  const { room } = useVoiceStore();
+  const room = useVoiceStore((s) => (s.activeChannelId === channelId ? s.room : null));
   const isSelf = participant.user_id === String(user?.id);
   const [connectionQuality, setConnectionQuality] = useState<ConnectionQuality>(() => {
     if (!room) return ConnectionQuality.Unknown;
@@ -99,36 +82,24 @@ export default function ParticipantTile({
     };
 
     p.on("connectionQualityChanged", handleQualityChange);
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setConnectionQuality(p.connectionQuality);
     return () => {
       p.off("connectionQualityChanged", handleQualityChange);
     };
   }, [room, participant.user_id, isSelf]);
 
-  const elementRef = useRef<HTMLVideoElement | null>(null);
-
+  const track = type === "screenshare" ? participant.screenShareTrack : participant.videoTrack;
+  const isVideoActive = type === "screenshare" ? !!track : !!track && participant.video;
   const videoRef = useCallback(
     (element: HTMLVideoElement | null) => {
-      const track = type === "screenshare" ? participant.screenShareTrack : participant.videoTrack;
-
-      if (elementRef.current && track && typeof track.detach === "function") {
-        try {
-          track.detach(elementRef.current);
-        } catch (err) {
-          logError("[Voice] Failed to detach track:", err, "warn");
-        }
-      }
-
-      elementRef.current = element;
-
-      if (element && track && typeof track.attach === "function") {
-        try {
-          track.attach(element);
-        } catch (err) {
-          logError("[Voice] Failed to attach track:", err, "warn");
-        }
-      }
+      if (!element || !track) return;
+      track.attach(element);
+      return () => {
+        track.detach(element);
+      };
     },
-    [participant.videoTrack, participant.screenShareTrack, type],
+    [track],
   );
 
   const hasVideo = !!participant.videoTrack && participant.video;
@@ -149,7 +120,6 @@ export default function ParticipantTile({
 
   const displayName = rawDisplayName + (type === "screenshare" ? " (Screen Share)" : "");
   const avatarKey = member?.avatar_key || participant.avatar_key;
-  const initials = rawDisplayName.substring(0, 2).toUpperCase();
 
   const { roles: allRoles } = useRoles(guildId || undefined);
   const { guilds } = useGuilds();
@@ -205,332 +175,287 @@ export default function ParticipantTile({
     participant.user_id,
   ]);
 
-  const handleModMute = async (e: React.MouseEvent) => {
-    e.stopPropagation();
-    await modServerMute(channelId, participant.user_id, !participant.server_mute).catch((err) =>
-      logError("Failed to mute participant", err),
-    );
-  };
-
-  const handleModDeafen = async (e: React.MouseEvent) => {
-    e.stopPropagation();
-    await modServerDeafen(channelId, participant.user_id, !participant.server_deaf).catch((err) =>
-      logError("Failed to deafen participant", err),
-    );
-  };
-
-  const handleModDisconnect = async (e: React.MouseEvent) => {
-    e.stopPropagation();
-    await modDisconnect(channelId, participant.user_id).catch((err) =>
-      logError("Failed to disconnect participant", err),
-    );
-  };
-
-  // Render connection quality indicator icon
-  const renderConnectionQuality = () => {
-    switch (connectionQuality) {
-      case ConnectionQuality.Excellent:
-        return (
-          <span title="Connection: Excellent">
-            <Signal className="h-3.5 w-3.5 text-emerald-400" />
-          </span>
-        );
-      case ConnectionQuality.Good:
-        return (
-          <span title="Connection: Good">
-            <SignalHigh className="h-3.5 w-3.5 text-emerald-500" />
-          </span>
-        );
-      case ConnectionQuality.Poor:
-        return (
-          <span title="Connection: Poor">
-            <SignalMedium className="h-3.5 w-3.5 text-amber-500" />
-          </span>
-        );
-      default:
-        return (
-          <span title="Connection: Unknown">
-            <Signal className="h-3.5 w-3.5 text-text-muted" />
-          </span>
-        );
+  const [moderationPending, setModerationPending] = useState(false);
+  const moderate = async (action: () => Promise<void>) => {
+    if (moderationPending) return;
+    setModerationPending(true);
+    try {
+      await action();
+    } catch (error) {
+      logError("[Voice] Moderation failed", error, "warn");
+      useUIStore.getState().showToast("Could not update participant. Try again.", "error");
+    } finally {
+      setModerationPending(false);
     }
   };
 
-  if (compact) {
+  const muted = participant.self_mute || participant.server_mute;
+  const deafened = participant.self_deaf || participant.server_deaf;
+  const speaking = participant.speaking && !muted && type === "camera";
+  const status =
+    type === "screenshare"
+      ? "Sharing screen"
+      : speaking
+        ? "Speaking"
+        : muted
+          ? "Muted"
+          : hasVideo
+            ? "Camera on"
+            : "In voice";
+  const quality =
+    connectionQuality === ConnectionQuality.Excellent
+      ? { Icon: Signal, label: "Excellent", color: "text-success" }
+      : connectionQuality === ConnectionQuality.Good
+        ? { Icon: SignalHigh, label: "Good", color: "text-success" }
+        : connectionQuality === ConnectionQuality.Poor
+          ? { Icon: SignalMedium, label: "Poor", color: "text-warning" }
+          : { Icon: Signal, label: "Unknown", color: "text-text-muted" };
+  const QualityIcon = quality.Icon;
+  const showModeration =
+    type === "camera" &&
+    !isSelf &&
+    canManageTarget &&
+    (canMuteMembers || canDeafenMembers || canMoveMembers);
+  const qualityBadge = room && (
+    <span title={`Connection: ${quality.label}`} aria-label={`Connection: ${quality.label}`}>
+      <QualityIcon className={cn("size-4", quality.color)} />
+    </span>
+  );
+
+  const statusIcons = type === "camera" && (
+    <div className="flex shrink-0 items-center gap-1.5">
+      {muted && (
+        <MicOff
+          className={cn("size-4", participant.server_mute ? "text-destructive" : "text-text-muted")}
+          aria-label="Microphone muted"
+        />
+      )}
+      {deafened && <HeadphoneOff className="size-4 text-text-muted" aria-label="Deafened" />}
+      {hasVideo && <Video className="size-4 text-accent-text" aria-label="Camera on" />}
+    </div>
+  );
+
+  const moderationMenu = showModeration && (
+    <DropdownMenu.Root>
+      <DropdownMenu.Trigger asChild>
+        <IconButton
+          label={`Manage ${rawDisplayName}`}
+          disabled={moderationPending}
+          className="size-8"
+          onClick={(event) => event.stopPropagation()}
+        >
+          {moderationPending ? (
+            <Loader2 className="size-4 animate-spin" />
+          ) : (
+            <MoreHorizontal className="size-5" />
+          )}
+        </IconButton>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content
+          align="end"
+          sideOffset={5}
+          className="ui-menu"
+          onClick={(event) => event.stopPropagation()}
+        >
+          {canMuteMembers && (
+            <DropdownMenu.Item
+              className="ui-menu-item"
+              onSelect={() =>
+                void moderate(() =>
+                  modServerMute(channelId, participant.user_id, !participant.server_mute),
+                )
+              }
+            >
+              {participant.server_mute ? <Mic className="size-4" /> : <MicOff className="size-4" />}
+              {participant.server_mute ? "Remove server mute" : "Server mute"}
+            </DropdownMenu.Item>
+          )}
+          {canDeafenMembers && (
+            <DropdownMenu.Item
+              className="ui-menu-item"
+              onSelect={() =>
+                void moderate(() =>
+                  modServerDeafen(channelId, participant.user_id, !participant.server_deaf),
+                )
+              }
+            >
+              {participant.server_deaf ? (
+                <Headphones className="size-4" />
+              ) : (
+                <HeadphoneOff className="size-4" />
+              )}
+              {participant.server_deaf ? "Remove server deafen" : "Server deafen"}
+            </DropdownMenu.Item>
+          )}
+          {canMoveMembers && (
+            <DropdownMenu.Item
+              className="ui-menu-item text-destructive"
+              onSelect={() => void moderate(() => modDisconnect(channelId, participant.user_id))}
+            >
+              <UserX className="size-4" />
+              Disconnect participant
+            </DropdownMenu.Item>
+          )}
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
+  );
+
+  const pinButton = onPinToggle && (
+    <IconButton
+      label={isPinned ? "Unpin participant" : "Pin participant"}
+      aria-pressed={isPinned}
+      className="size-8"
+      onClick={(event) => {
+        event.stopPropagation();
+        onPinToggle();
+      }}
+    >
+      {isPinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}
+    </IconButton>
+  );
+  const focusButton = onFocusToggle && (
+    <IconButton
+      label={isFocused ? "Restore to grid" : "Focus participant"}
+      aria-pressed={isFocused}
+      className="size-8"
+      onClick={(event) => {
+        event.stopPropagation();
+        onFocusToggle();
+      }}
+    >
+      {isFocused ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}
+    </IconButton>
+  );
+
+  if (compact)
     return (
       <div
-        onClick={onFocusToggle}
-        className={`flex items-center gap-3 px-3 py-2 rounded transition-all duration-200 cursor-pointer border ${
-          isFocused
-            ? "bg-indigo-600/10 border-indigo-500/20 text-text-primary"
-            : "border-transparent hover:bg-bg-tertiary/60"
-        } group`}
+        className={cn(
+          "flex min-h-11 items-center gap-2 rounded-lg pl-2 pr-1 py-1.5",
+          isFocused && "bg-surface-selected",
+        )}
       >
-        <div className="relative shrink-0">
-          <div
-            className={`h-7 w-7 rounded-full flex items-center justify-center text-[10px] font-bold text-white transition-all duration-300 select-none ${
-              participant.speaking
-                ? "ring-2 ring-emerald-500 ring-offset-1 ring-offset-bg-secondary"
-                : "bg-indigo-600"
-            }`}
-          >
-            {type === "screenshare" ? (
-              <Monitor className="h-3.5 w-3.5 text-white/70" />
-            ) : avatarKey ? (
-              <img
-                src={getMediaUrl(avatarKey)}
-                className="w-full h-full rounded-full object-cover"
-                alt=""
-              />
-            ) : (
-              initials
-            )}
-          </div>
-          {type === "camera" && participant.server_mute && (
-            <div className="absolute -bottom-0.5 -right-0.5 bg-red-500 rounded-full h-3 w-3 flex items-center justify-center shadow">
-              <MicOff className="h-2 w-2 text-white" />
-            </div>
+        <Avatar
+          id={participant.user_id}
+          name={rawDisplayName}
+          mediaKey={avatarKey}
+          className={cn(
+            "size-8",
+            speaking && "ring-2 ring-success ring-offset-2 ring-offset-bg-elevated",
           )}
-        </div>
-        <div className="flex-1 min-w-0">
-          <div className="text-xs font-semibold text-text-primary truncate">{displayName}</div>
-          <div className="text-[10px] text-text-muted truncate">
-            {type === "screenshare"
-              ? "Screen Sharing"
-              : participant.speaking
-                ? "Speaking"
-                : hasVideo
-                  ? "Camera On"
-                  : "Connected"}
-          </div>
-        </div>
-        <div className="flex items-center gap-1.5 shrink-0">
-          {renderConnectionQuality()}
-          {type === "camera" && (
-            <>
-              {(participant.self_mute || participant.server_mute) && (
-                <MicOff
-                  className={`h-3.5 w-3.5 ${participant.server_mute ? "text-red-500" : "text-text-muted"}`}
-                />
-              )}
-              {(participant.self_deaf || participant.server_deaf) && (
-                <HeadphoneOff className="h-3.5 w-3.5 text-text-muted" />
-              )}
-              {participant.video && <Video className="h-3.5 w-3.5 text-blue-400" />}
-            </>
-          )}
-          {type === "screenshare" && <Monitor className="h-3.5 w-3.5 text-purple-400" />}
-          {onPinToggle && (
+        />
+        <div className="min-w-0 flex-1">
+          {onFocusToggle ? (
             <button
-              onClick={(e) => {
-                e.stopPropagation();
-                onPinToggle();
-              }}
-              className="text-text-secondary hover:text-text-primary p-0.5 hover:bg-bg-tertiary rounded transition-colors cursor-pointer"
+              type="button"
+              onClick={onFocusToggle}
+              className="block max-w-full truncate text-left text-sm font-medium hover:underline"
             >
-              {isPinned ? <PinOff className="h-3 w-3" /> : <Pin className="h-3 w-3" />}
+              {displayName}
+              {isSelf && " (you)"}
             </button>
+          ) : (
+            <p className="truncate text-sm font-medium">
+              {displayName}
+              {isSelf && " (you)"}
+            </p>
           )}
+          <p className={cn("truncate text-xs", speaking ? "text-success" : "text-text-muted")}>
+            {status}
+          </p>
         </div>
+        {statusIcons}
+        {qualityBadge}
+        {pinButton}
+        {moderationMenu}
       </div>
     );
-  }
-
-  const isVideoActive =
-    type === "screenshare"
-      ? !!participant.screenShareTrack
-      : !!participant.videoTrack && participant.video;
-  const tileBgClass = isVideoActive ? "bg-black" : getTileBgClass(participant.user_id);
 
   return (
-    <div
-      onClick={onFocusToggle}
-      className={`relative rounded-md overflow-hidden flex flex-col items-center justify-center select-none transition-all duration-300 border cursor-pointer group aspect-video w-full h-full ${tileBgClass} ${
-        type === "camera" && participant.speaking
-          ? "ring-2 ring-emerald-500 border-transparent"
+    <article
+      className={cn(
+        "relative isolate flex h-full min-h-0 w-full flex-col items-center justify-center overflow-hidden rounded-2xl border bg-bg-elevated transition-colors",
+        speaking
+          ? "border-success ring-1 ring-success"
           : isFocused
-            ? "ring-2 ring-indigo-500 border-transparent"
-            : "border-border-custom hover:border-text-muted/30"
-      }`}
+            ? "border-accent-border"
+            : "border-border-custom",
+        isVideoActive && "bg-black",
+      )}
+      aria-label={`${displayName}, ${status}`}
     >
-      {/* Top Bar Badges Overlay */}
-      <div className="absolute top-2.5 left-2.5 right-2.5 z-10 flex items-center justify-between pointer-events-none">
-        <div className="flex gap-1.5">
+      {isVideoActive ? (
+        <video
+          ref={videoRef}
+          autoPlay
+          muted
+          playsInline
+          className="absolute inset-0 size-full object-contain"
+        />
+      ) : (
+        <div className="flex min-w-0 max-w-full flex-col items-center gap-3 px-5 text-center">
+          {type === "screenshare" ? (
+            <div className="flex size-16 items-center justify-center rounded-xl bg-surface-selected text-accent-text">
+              <Monitor className="size-8" />
+            </div>
+          ) : (
+            <Avatar
+              id={participant.user_id}
+              name={rawDisplayName}
+              mediaKey={avatarKey}
+              className={cn(
+                "size-16 sm:size-20 [&>span]:text-2xl sm:[&>span]:text-3xl",
+                speaking && "ring-2 ring-success ring-offset-4 ring-offset-bg-elevated",
+              )}
+            />
+          )}
+          <div className="max-w-full">
+            <p className="truncate text-base font-semibold tracking-tight">
+              {rawDisplayName}
+              {isSelf && <span className="ml-1.5 text-xs font-medium text-text-muted">You</span>}
+            </p>
+            <p className={cn("mt-0.5 text-xs", speaking ? "text-success" : "text-text-muted")}>
+              {status}
+            </p>
+          </div>
+        </div>
+      )}
+      <div
+        className={cn(
+          "absolute inset-x-2 top-2 z-10 flex items-start justify-between gap-1",
+          isVideoActive && "text-white",
+        )}
+      >
+        <div className="flex items-center gap-1.5 rounded-lg bg-bg-elevated/90 px-2 py-1.5 text-xs text-text-muted">
+          {qualityBadge}
           {type === "screenshare" && (
-            <div className="bg-purple-600/90 text-white px-1.5 py-0.5 rounded flex items-center gap-1 text-[9px] font-bold shadow border border-purple-500/20">
-              <Monitor className="h-3 w-3" />
-              <span>LIVE</span>
-            </div>
+            <span className="font-medium text-accent-text">Screen share</span>
           )}
-          {type === "camera" && participant.video && (
-            <div className="bg-blue-600/90 text-white px-1.5 py-0.5 rounded flex items-center gap-1 text-[9px] font-bold shadow border border-blue-500/20">
-              <Video className="h-3 w-3" />
-              <span>CAMERA</span>
-            </div>
-          )}
-          {type === "camera" && participant.speaking && (
-            <div className="bg-emerald-500/95 text-white px-1.5 py-0.5 rounded flex items-center gap-1 text-[9px] font-bold shadow border border-emerald-400/20">
-              <span>SPEAKING</span>
-            </div>
-          )}
+          {speaking && <span className="size-2 rounded-full bg-success" />}
         </div>
-        <div className="flex gap-1 items-center bg-black/60 backdrop-blur-md px-1.5 py-1 rounded-md border border-white/10 shadow-lg pointer-events-auto">
-          {/* Connection status */}
-          <div className="flex items-center px-1 border-r border-white/10 mr-0.5">
-            {renderConnectionQuality()}
+        {(pinButton || focusButton || moderationMenu) && (
+          <div className="flex shrink-0 items-center rounded-lg border border-border-custom bg-bg-elevated/95 p-0.5">
+            {pinButton}
+            {focusButton}
+            {moderationMenu}
           </div>
-
-          {/* Pin/Unpin Toggle */}
-          {onPinToggle && (
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                onPinToggle();
-              }}
-              title={isPinned ? "Unpin Participant" : "Pin Participant"}
-              className={`p-1 rounded hover:bg-white/10 transition-colors cursor-pointer ${
-                isPinned ? "text-indigo-400" : "text-white/80"
-              }`}
-            >
-              {isPinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
-            </button>
-          )}
-
-          {/* Focus Toggle */}
-          {onFocusToggle && (
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                onFocusToggle();
-              }}
-              title={isFocused ? "Restore to Grid" : "Focus Participant"}
-              className={`p-1 rounded hover:bg-white/10 transition-colors cursor-pointer ${
-                isFocused ? "text-indigo-400" : "text-white/80"
-              }`}
-            >
-              <Monitor className="h-3.5 w-3.5" />
-            </button>
-          )}
-
-          {/* Moderator Controls */}
-          {type === "camera" && !isSelf && canManageTarget && (
-            <>
-              {canMuteMembers && (
-                <button
-                  onClick={handleModMute}
-                  title={participant.server_mute ? "Remove Server Mute" : "Server Mute"}
-                  className={`p-1 rounded hover:bg-white/10 transition-colors cursor-pointer ${
-                    participant.server_mute
-                      ? "text-red-400 hover:text-red-300"
-                      : "text-white/80 hover:text-red-400"
-                  }`}
-                >
-                  {participant.server_mute ? (
-                    <Mic className="h-3.5 w-3.5" />
-                  ) : (
-                    <MicOff className="h-3.5 w-3.5" />
-                  )}
-                </button>
-              )}
-              {canDeafenMembers && (
-                <button
-                  onClick={handleModDeafen}
-                  title={participant.server_deaf ? "Remove Server Deafen" : "Server Deafen"}
-                  className={`p-1 rounded hover:bg-white/10 transition-colors cursor-pointer ${
-                    participant.server_deaf
-                      ? "text-red-400 hover:text-red-300"
-                      : "text-white/80 hover:text-red-400"
-                  }`}
-                >
-                  {participant.server_deaf ? (
-                    <Headphones className="h-3.5 w-3.5" />
-                  ) : (
-                    <HeadphoneOff className="h-3.5 w-3.5" />
-                  )}
-                </button>
-              )}
-              {canMoveMembers && (
-                <button
-                  onClick={handleModDisconnect}
-                  title="Disconnect Member"
-                  className="p-1 rounded hover:bg-red-500/20 text-red-400 hover:text-red-300 transition-colors cursor-pointer"
-                >
-                  <UserX className="h-3.5 w-3.5" />
-                </button>
-              )}
-            </>
-          )}
-        </div>
-      </div>
-
-      {/* Video / Screen Share Stream Container */}
-      {isVideoActive && (
-        <div className="absolute inset-0 w-full h-full bg-black">
-          <video
-            ref={videoRef}
-            autoPlay
-            muted={isSelf && type === "camera"}
-            playsInline
-            className="w-full h-full object-contain"
-          />
-        </div>
-      )}
-
-      {/* Avatar Fallback (when no video) */}
-      {!isVideoActive && (
-        <div className="flex flex-col items-center justify-center">
-          <div
-            className={`h-24 w-24 rounded-full flex items-center justify-center text-4xl font-bold transition-all duration-300 select-none relative shadow-md ${
-              type === "camera" && participant.speaking
-                ? "ring-4 ring-emerald-500 scale-105"
-                : "bg-white/10 text-white"
-            }`}
-          >
-            {type === "screenshare" ? (
-              <Monitor className="h-10 w-10 text-white/60" />
-            ) : avatarKey ? (
-              <img
-                src={getMediaUrl(avatarKey)}
-                className="w-full h-full rounded-full object-cover shadow"
-                alt=""
-              />
-            ) : (
-              initials
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Float Corner Name Tag (Bottom-Left) */}
-      <div className="absolute bottom-2.5 left-2.5 bg-black/50 backdrop-blur-sm text-white px-2 py-0.5 rounded text-[11px] font-semibold flex items-center gap-1.5 select-none pointer-events-none">
-        <span>{displayName}</span>
-        {type === "camera" && isSelf && (
-          <span className="text-[8px] bg-white/20 text-white px-1 py-0.2 rounded font-bold uppercase tracking-wider scale-90">
-            You
-          </span>
         )}
       </div>
-
-      {/* Float Corner Status Badges (Bottom-Right) */}
-      {type === "camera" && (
-        <div className="absolute bottom-2.5 right-2.5 flex items-center gap-1 pointer-events-none">
-          {(participant.self_mute || participant.server_mute) && (
-            <div className="bg-black/50 backdrop-blur-sm p-1 rounded-full flex items-center justify-center shrink-0 w-6 h-6 border border-white/5 shadow-md">
-              <MicOff className="h-3 w-3 text-red-400" />
-            </div>
-          )}
-          {(participant.self_deaf || participant.server_deaf) && (
-            <div className="bg-black/50 backdrop-blur-sm p-1 rounded-full flex items-center justify-center shrink-0 w-6 h-6 border border-white/5 shadow-md">
-              <HeadphoneOff className="h-3 w-3 text-red-400" />
-            </div>
-          )}
-          {participant.server_mute && (
-            <div className="bg-black/50 backdrop-blur-sm px-1.5 py-0.5 rounded flex items-center justify-center shrink-0 text-[8px] font-bold text-red-400 border border-white/5 shadow-md uppercase tracking-wider">
-              MOD
-            </div>
-          )}
-        </div>
-      )}
-    </div>
+      <div className="absolute inset-x-2 bottom-2 flex items-end justify-between gap-2">
+        {isVideoActive ? (
+          <span className="min-w-0 truncate rounded-lg bg-bg-elevated/95 px-2.5 py-1 text-xs font-medium text-text-primary">
+            {displayName}
+            {isSelf && " (you)"}
+          </span>
+        ) : (
+          <span />
+        )}
+        {(muted || deafened) && (
+          <div className="rounded-lg bg-bg-elevated/95 px-2 py-1">{statusIcons}</div>
+        )}
+      </div>
+    </article>
   );
 }

@@ -125,8 +125,8 @@ export function useGateway() {
 
           const voice = useVoiceStore.getState();
           if (voice.activeChannelId && !channels.has(voice.activeChannelId)) {
-            void voice.room?.disconnect();
             voice.clearActive();
+            void voice.room?.disconnect().catch(() => {});
           }
 
           const guildId = payload.guild_id as string | undefined;
@@ -382,9 +382,15 @@ export function useGateway() {
           const action = payload.action as string;
           const state = payload.state as VoiceStateEvent["state"] | undefined;
           const localUser = useAuthStore.getState().user;
-          const { room: activeRoom, activeGuildId, activeChannelId } = useVoiceStore.getState();
+          const {
+            room: activeRoom,
+            activeGuildId,
+            activeChannelId,
+            transition,
+          } = useVoiceStore.getState();
           if (
             action === "leave" &&
+            transition === null &&
             localUser &&
             state?.user_id === localUser.id &&
             state.guild_id === activeGuildId &&
@@ -394,8 +400,8 @@ export function useGateway() {
               console.warn(
                 "[Gateway] Local user evicted from voice channel; disconnecting local WebRTC room.",
               );
-              activeRoom.disconnect();
-              useVoiceStore.getState().clearActive();
+              useVoiceStore.getState().endSession();
+              void activeRoom.disconnect().catch(() => {});
               useUIStore
                 .getState()
                 .showToast("Ejected from the voice channel by a moderator.", "error");

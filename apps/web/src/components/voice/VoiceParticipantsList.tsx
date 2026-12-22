@@ -20,12 +20,28 @@ export default function VoiceParticipantsList({ channelId }: VoiceParticipantsLi
 
   useEffect(() => {
     let active = true;
+    const before = useVoiceStore.getState().participants;
     getChannelVoiceStates(channelId)
       .then((states) => {
         if (!active) return;
-        states.forEach((vs) => {
-          setParticipant(vs.user_id, vs);
-        });
+        const current = useVoiceStore.getState();
+        // A slow REST response must not overwrite newer gateway or SDK events.
+        if (current.activeChannelId === channelId && current.room) return;
+        const fetched = new Set((states ?? []).map((state) => state.user_id));
+        for (const state of states ?? []) {
+          if (current.participants.get(state.user_id) === before.get(state.user_id)) {
+            setParticipant(state.user_id, state);
+          }
+        }
+        for (const [id, participant] of before) {
+          if (
+            participant.channel_id === channelId &&
+            !fetched.has(id) &&
+            current.participants.get(id) === participant
+          ) {
+            current.removeParticipant(id);
+          }
+        }
       })
       .catch((err) => {
         logError("Failed to fetch initial voice states", err);

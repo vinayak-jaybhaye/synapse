@@ -59,9 +59,9 @@ export default function TypingIndicator({ channelId, dmRecipientName }: TypingIn
   return (
     <div className="absolute -top-6 left-0 px-4 h-6 flex items-center gap-1.5 pointer-events-none">
       <div className="flex gap-0.5 mt-1">
-        <span className="w-1.5 h-1.5 bg-indigo-400 rounded-full animate-bounce [animation-delay:-0.3s]"></span>
-        <span className="w-1.5 h-1.5 bg-indigo-400 rounded-full animate-bounce [animation-delay:-0.15s]"></span>
-        <span className="w-1.5 h-1.5 bg-indigo-400 rounded-full animate-bounce"></span>
+        <span className="w-1.5 h-1.5 bg-accent-text rounded-full animate-bounce [animation-delay:-0.3s]"></span>
+        <span className="w-1.5 h-1.5 bg-accent-text rounded-full animate-bounce [animation-delay:-0.15s]"></span>
+        <span className="w-1.5 h-1.5 bg-accent-text rounded-full animate-bounce"></span>
       </div>
       <span className="text-xs font-medium text-text-muted">{text}</span>
     </div>

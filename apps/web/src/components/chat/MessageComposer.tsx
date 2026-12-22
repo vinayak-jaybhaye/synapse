@@ -7,17 +7,25 @@ import { Paperclip, Smile, Send } from "lucide-react";
 import EmojiPickerPopover from "./EmojiPickerPopover";
 import MentionPickerPopover from "./MentionPickerPopover";
 import UploadAttachmentItem from "./UploadAttachmentItem";
+import DeliveryStatus from "./DeliveryStatus";
+import { useMessageDelivery } from "./useMessageDelivery";
+import { OutboxItem, useOutbox } from "../../store/outbox-store";
+import { useDraftStore, emptyDraft } from "../../store/draft-store";
+import { editMentions, encodeMentions } from "../../lib/draft-mentions";
 import { PendingUploadState, Member } from "../../types";
 import { useChannelPermissions } from "../../hooks/usePermissions";
 import { mediaApi } from "../../services/api/media";
 import { getAccountSignal, normalizeError } from "../../lib/api";
 import { gateway } from "../../features/realtime/gateway";
 
+// Local keys only. LAN previews over HTTP may lack crypto.randomUUID.
+let nextLocalId = 0;
+
 interface MessageComposerProps {
   channelId: string;
   placeholder: string;
-  onSend: (content: string, uploadIds?: string[]) => Promise<void>;
-  draftKey?: string;
+  onSent: () => void;
+  draftKey: string;
   permissions?: string;
   isDM?: boolean;
   guildId?: string;
@@ -26,23 +34,27 @@ interface MessageComposerProps {
 export default function MessageComposer({
   channelId,
   placeholder,
-  onSend,
+  onSent,
   draftKey,
   permissions,
   isDM,
   guildId,
 }: MessageComposerProps) {
-  const { drafts, setDraft } = useUIStore();
-  const [inputText, setInputText] = useState("");
+  const draft = useDraftStore((state) => state.drafts[draftKey] ?? emptyDraft);
+  const { text: inputText, mentions, reply: replyTarget, uploads: pendingUploads } = draft;
+  const update = useDraftStore((state) => state.update);
+  const setPendingUploads = useCallback(
+    (change: (uploads: PendingUploadState[]) => PendingUploadState[]) => {
+      useDraftStore.getState().updateUploads(draftKey, change);
+    },
+    [draftKey],
+  );
+  const { deliver, resolveChannel } = useMessageDelivery(channelId, onSent);
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
-  const [pendingUploads, setPendingUploads] = useState<PendingUploadState[]>([]);
   const [isDragging, setIsDragging] = useState(false);
   const [mentionOpen, setMentionOpen] = useState(false);
   const [mentionQuery, setMentionQuery] = useState("");
-  const [mentionNames, setMentionNames] = useState<string[]>([]);
   const mentionTriggerIndexRef = useRef<number>(-1);
-  // Maps display name → user_id for mentions inserted via the picker
-  const mentionsMapRef = useRef<Map<string, string>>(new Map());
 
   const { canSendMessages } = useChannelPermissions(permissions, isDM);
 
@@ -50,12 +62,6 @@ export default function MessageComposer({
   const highlightRef = useRef<HTMLDivElement>(null);
   const emojiButtonRef = useRef<HTMLButtonElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-
-  // Keep a ref of pendingUploads for cleanup on unmount
-  const pendingUploadsRef = useRef<PendingUploadState[]>([]);
-  useEffect(() => {
-    pendingUploadsRef.current = pendingUploads;
-  }, [pendingUploads]);
 
   const adjustTextareaHeight = useCallback(() => {
     if (textareaRef.current) {
@@ -69,13 +75,6 @@ export default function MessageComposer({
     }
   }, []);
 
-  const [prevDraftKey, setPrevDraftKey] = useState(draftKey);
-  if (prevDraftKey !== draftKey) {
-    setPrevDraftKey(draftKey);
-    setInputText(draftKey ? drafts[draftKey] || "" : "");
-    setMentionNames([]);
-  }
-
   // Auto focus the input field on channel load
   useEffect(() => {
     setTimeout(() => {
@@ -85,23 +84,6 @@ export default function MessageComposer({
       }
     }, 50);
   }, [draftKey, adjustTextareaHeight]);
-
-  // Cleanup abandoned uploads on unmount
-  useEffect(() => {
-    const signal = getAccountSignal();
-    return () => {
-      pendingUploadsRef.current.forEach((upload) => {
-        if (!signal.aborted && upload.uploadId && upload.state !== "UPLOADED") {
-          mediaApi
-            .cancelUpload(upload.uploadId)
-            .catch((err) => logError("Failed to cancel upload", err));
-        }
-        if (upload.previewUrl) {
-          URL.revokeObjectURL(upload.previewUrl);
-        }
-      });
-    };
-  }, []);
 
   const syncHighlightScroll = () => {
     if (textareaRef.current && highlightRef.current) {
@@ -114,10 +96,10 @@ export default function MessageComposer({
 
   const handleTextChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const val = e.target.value;
-    setInputText(val);
-    if (draftKey) {
-      setDraft(draftKey, val);
-    }
+    update(draftKey, {
+      text: val,
+      mentions: editMentions(inputText, mentions, val, e.target.selectionStart),
+    });
     adjustTextareaHeight();
 
     const now = Date.now();
@@ -164,14 +146,20 @@ export default function MessageComposer({
       const mentionDisplay = `@${displayName} `;
       const newText = before + mentionDisplay + after;
 
-      // Track the mapping so we can transform back to <@id> on send
-      mentionsMapRef.current.set(displayName, member.user_id);
-      setMentionNames((prev) => Array.from(new Set([...prev, displayName])));
-
-      setInputText(newText);
-      if (draftKey) {
-        setDraft(draftKey, newText);
-      }
+      update(draftKey, {
+        text: newText,
+        mentions: editMentions(
+          inputText,
+          mentions,
+          newText,
+          before.length + mentionDisplay.length,
+          {
+            start: before.length,
+            end: before.length + mentionDisplay.length - 1,
+            userId: member.user_id,
+          },
+        ),
+      });
       setMentionOpen(false);
       setMentionQuery("");
 
@@ -182,7 +170,7 @@ export default function MessageComposer({
         adjustTextareaHeight();
       }, 0);
     },
-    [inputText, draftKey, setDraft, adjustTextareaHeight],
+    [inputText, mentions, draftKey, update, adjustTextareaHeight],
   );
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -196,68 +184,31 @@ export default function MessageComposer({
     }
   };
 
-  const isUploading = pendingUploads.some((u) => u.state === "QUEUED" || u.state === "UPLOADING");
-  const canSend = (inputText.trim().length > 0 || pendingUploads.length > 0) && !isUploading;
+  const canSend =
+    canSendMessages &&
+    (inputText.trim().length > 0 || pendingUploads.length > 0) &&
+    pendingUploads.every((upload) => upload.state === "UPLOADED" && upload.uploadId);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canSendMessages || !canSend) return;
-    const signal = getAccountSignal();
+    if (!canSend) return;
 
-    const rawInputText = inputText;
-    // Transform @displayName back to <@user_id> before sending
-    let textToSend = rawInputText.trim();
-    const sortedEntries = Array.from(mentionsMapRef.current.entries()).sort(
-      ([nameA], [nameB]) => nameB.length - nameA.length,
-    );
-
-    sortedEntries.forEach(([displayName, userId]) => {
-      const escaped = displayName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      const regex = new RegExp(`@${escaped}(?![a-zA-Z0-9_-]|\\.[a-zA-Z0-9])`, "g");
-      textToSend = textToSend.replace(regex, `<@${userId}>`);
+    void deliver({
+      ...draft,
+      id: String(++nextLocalId),
+      destination: draftKey,
+      content: encodeMentions(inputText, mentions),
     });
+    update(draftKey, emptyDraft);
+    if (textareaRef.current) textareaRef.current.style.height = "auto";
+  };
 
-    const uploadIds = pendingUploads
-      .filter((u) => u.state === "UPLOADED" && u.uploadId)
-      .map((u) => u.uploadId!);
-
-    setInputText("");
-    if (draftKey) {
-      setDraft(draftKey, "");
-    }
-
-    // Clear uploads from UI so they don't get canceled on unmount
-    const completedUploads = pendingUploads;
-    setPendingUploads([]);
-    pendingUploadsRef.current = [];
-
-    if (textareaRef.current) {
-      textareaRef.current.style.height = "auto";
-    }
-
-    try {
-      await onSend(textToSend, uploadIds);
-      mentionsMapRef.current.clear();
-      setMentionNames([]);
-      // Clean up object URLs
-      completedUploads.forEach((u) => {
-        if (u.previewUrl) URL.revokeObjectURL(u.previewUrl);
-      });
-    } catch {
-      if (signal.aborted) {
-        completedUploads.forEach((u) => {
-          if (u.previewUrl) URL.revokeObjectURL(u.previewUrl);
-        });
-        return;
-      }
-      // Revert UI state on failure, preserving original @displayName text and mention map
-      setInputText(rawInputText);
-      if (draftKey) {
-        setDraft(draftKey, rawInputText);
-      }
-      setPendingUploads(completedUploads);
-      setTimeout(adjustTextareaHeight, 0);
-    }
+  const editFailed = (item: OutboxItem) => {
+    useOutbox.getState().remove(item.id);
+    const { text, mentions, uploads, reply } = item;
+    update(draftKey, { text, mentions, uploads, reply });
+    textareaRef.current?.focus();
+    requestAnimationFrame(adjustTextareaHeight);
   };
 
   const handleEmojiSelect = (emoji: { native: string }) => {
@@ -270,10 +221,10 @@ export default function MessageComposer({
 
     const newText = currentText.substring(0, start) + emoji.native + currentText.substring(end);
 
-    setInputText(newText);
-    if (draftKey) {
-      setDraft(draftKey, newText);
-    }
+    update(draftKey, {
+      text: newText,
+      mentions: editMentions(inputText, mentions, newText, start + emoji.native.length),
+    });
 
     setTimeout(() => {
       textarea.focus();
@@ -287,6 +238,11 @@ export default function MessageComposer({
   const startUpload = useCallback(
     async (uploadState: PendingUploadState) => {
       const signal = getAccountSignal();
+      const ownsUpload = () =>
+        !signal.aborted &&
+        useDraftStore
+          .getState()
+          .drafts[draftKey]?.uploads.some((upload) => upload.id === uploadState.id);
       const MB = 1024 * 1024;
       const MAX_SIZE = 25 * MB;
 
@@ -309,14 +265,23 @@ export default function MessageComposer({
           prev.map((u) => (u.id === uploadState.id ? { ...u, state: "UPLOADING" } : u)),
         );
 
-        const { upload_url, upload_id } = await mediaApi.generateAttachmentUploadUrl(channelId, {
-          category: "attachment",
-          extension,
-          file_name: uploadState.file.name,
-          size: uploadState.file.size,
-          content_type: uploadState.file.type || "application/octet-stream",
-        });
+        const uploadChannel = await resolveChannel();
+        if (!ownsUpload()) return;
+        const { upload_url, upload_id } = await mediaApi.generateAttachmentUploadUrl(
+          uploadChannel,
+          {
+            category: "attachment",
+            extension,
+            file_name: uploadState.file.name,
+            size: uploadState.file.size,
+            content_type: uploadState.file.type || "application/octet-stream",
+          },
+        );
         if (signal.aborted) return;
+        if (!ownsUpload()) {
+          await mediaApi.cancelUpload(upload_id);
+          return;
+        }
 
         setPendingUploads((prev) =>
           prev.map((u) => (u.id === uploadState.id ? { ...u, uploadId: upload_id } : u)),
@@ -324,17 +289,18 @@ export default function MessageComposer({
 
         // 2. Put file to S3
         await mediaApi.uploadFileToS3(upload_url, uploadState.file, (progressEvent) => {
-          if (progressEvent.total) {
+          if (ownsUpload() && progressEvent.total) {
             const progress = (progressEvent.loaded * 100) / progressEvent.total;
             setPendingUploads((prev) =>
               prev.map((u) => (u.id === uploadState.id ? { ...u, progress } : u)),
             );
           }
         });
-        if (signal.aborted) return;
+        if (!ownsUpload()) return;
 
         // 3. Mark Complete
         await mediaApi.markUploadComplete(upload_id);
+        if (!ownsUpload()) return;
 
         setPendingUploads((prev) =>
           prev.map((u) =>
@@ -342,14 +308,14 @@ export default function MessageComposer({
           ),
         );
       } catch (error: unknown) {
-        if (signal.aborted) return;
+        if (!ownsUpload()) return;
         const errorMessage = normalizeError(error).message;
         setPendingUploads((prev) =>
           prev.map((u) => (u.id === uploadState.id ? { ...u, state: "FAILED", errorMessage } : u)),
         );
       }
     },
-    [channelId],
+    [resolveChannel, draftKey, setPendingUploads],
   );
 
   const processFiles = useCallback(
@@ -362,7 +328,7 @@ export default function MessageComposer({
         const isImage = file.type.startsWith("image/");
         const isVideo = file.type.startsWith("video/");
         return {
-          id: crypto.randomUUID(),
+          id: String(++nextLocalId),
           file,
           state: "QUEUED",
           progress: 0,
@@ -373,7 +339,7 @@ export default function MessageComposer({
       setPendingUploads((prev) => [...prev, ...newUploads]);
       newUploads.forEach(startUpload);
     },
-    [pendingUploads.length, startUpload],
+    [pendingUploads.length, startUpload, setPendingUploads],
   );
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -436,18 +402,25 @@ export default function MessageComposer({
 
   return (
     <div
-      className={`relative bg-bg-secondary border rounded-xl transition-colors ${
+      className={`relative bg-bg-elevated border rounded-xl transition-colors ${
         isDragging
-          ? "border-indigo-500 bg-indigo-500/10"
-          : "border-border-custom/80 focus-within:border-indigo-500/70"
+          ? "border-accent-border bg-accent/10"
+          : "border-border-custom/80 focus-within:border-accent-border/70"
       }`}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
     >
+      <DeliveryStatus
+        destination={draftKey}
+        canSend={canSendMessages}
+        canEdit={!inputText && !pendingUploads.length && !replyTarget}
+        onRetry={deliver}
+        onEdit={editFailed}
+      />
       {/* Attachments Preview Area */}
       {pendingUploads.length > 0 && (
-        <div className="flex flex-wrap gap-3 p-4 pb-0">
+        <div className="flex overflow-x-auto gap-3 p-4 pb-0">
           {pendingUploads.map((upload) => (
             <UploadAttachmentItem
               key={upload.id}
@@ -460,7 +433,7 @@ export default function MessageComposer({
       )}
 
       {/* Input Bar */}
-      <form onSubmit={handleSubmit} className="px-4 py-2.5 flex items-end gap-3 relative">
+      <form onSubmit={handleSubmit} className="px-2.5 py-2 flex items-end gap-2 relative">
         <input
           type="file"
           multiple
@@ -473,15 +446,17 @@ export default function MessageComposer({
           <button
             ref={emojiButtonRef}
             type="button"
-            className={`p-1.5 rounded cursor-pointer transition-colors ${
+            className={`ui-icon-button size-9 ${
               showEmojiPicker
-                ? "text-indigo-400 bg-bg-tertiary"
+                ? "text-accent-text bg-bg-tertiary"
                 : "text-text-secondary hover:text-text-primary"
             }`}
-            title="Emoji Picker"
+            title="Emoji picker"
+            aria-label="Emoji picker"
+            aria-expanded={showEmojiPicker}
             onClick={() => setShowEmojiPicker((prev) => !prev)}
           >
-            <Smile className="h-4.5 w-4.5" />
+            <Smile className="size-5" />
           </button>
 
           <EmojiPickerPopover
@@ -495,7 +470,7 @@ export default function MessageComposer({
           />
         </div>
 
-        <div className="flex-1 relative">
+        <div className="min-w-0 flex-1 relative">
           <MentionPickerPopover
             open={mentionOpen}
             query={mentionQuery}
@@ -508,44 +483,19 @@ export default function MessageComposer({
             anchorRef={textareaRef}
           />
           {/* Highlight overlay — mirrors textarea content with styled mentions */}
-          {mentionNames.length > 0 && (
+          {mentions.length > 0 && (
             <div
               ref={highlightRef}
               aria-hidden="true"
               className="absolute inset-0 pointer-events-none text-sm py-1.5 min-h-[36px] whitespace-pre-wrap break-words leading-relaxed overflow-hidden no-scrollbar text-transparent"
             >
-              {(() => {
-                if (mentionNames.length === 0) return inputText;
-                // Build a regex that matches any @displayName sorted by length descending
-                const sortedNames = [...mentionNames].sort((a, b) => b.length - a.length);
-                const escaped = sortedNames.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-                const regex = new RegExp(
-                  `(@(?:${escaped.join("|")}))(?![a-zA-Z0-9_-]|\\.[a-zA-Z0-9])`,
-                  "g",
-                );
-                const parts: React.ReactNode[] = [];
-                let lastIdx = 0;
-                let match: RegExpExecArray | null;
-                const text = inputText;
-                while ((match = regex.exec(text)) !== null) {
-                  if (match.index > lastIdx) {
-                    parts.push(text.slice(lastIdx, match.index));
-                  }
-                  parts.push(
-                    <span
-                      key={match.index}
-                      className="bg-indigo-500/20 text-indigo-400 rounded px-0.5"
-                    >
-                      {match[1]}
-                    </span>,
-                  );
-                  lastIdx = match.index + match[0].length;
-                }
-                if (lastIdx < text.length) {
-                  parts.push(text.slice(lastIdx));
-                }
-                return parts;
-              })()}
+              {mentions.map(({ start, end, userId }, index) => (
+                <React.Fragment key={`${start}-${userId}`}>
+                  {inputText.slice(mentions[index - 1]?.end ?? 0, start)}
+                  <span className="bg-accent/20 rounded">{inputText.slice(start, end)}</span>
+                </React.Fragment>
+              ))}
+              {inputText.slice(mentions[mentions.length - 1].end)}
             </div>
           )}
           <textarea
@@ -562,30 +512,28 @@ export default function MessageComposer({
             }
             aria-label={placeholder}
             rows={1}
-            className={`w-full bg-transparent border-none outline-none focus:outline-none focus:ring-0 focus-visible:outline-none text-sm placeholder-text-muted resize-none max-h-[250px] py-1.5 min-h-[36px] no-scrollbar leading-relaxed relative z-[1] ${
-              mentionNames.length > 0 ? "text-text-primary caret-text-primary" : "text-text-primary"
-            }`}
+            className="w-full bg-transparent border-none outline-none focus:outline-none focus:ring-0 focus-visible:outline-none text-sm enabled:placeholder:truncate placeholder-text-muted resize-none max-h-[250px] py-1.5 min-h-[36px] no-scrollbar leading-relaxed relative z-[1] text-text-primary caret-text-primary"
           />
         </div>
 
         <div className="flex items-center gap-1.5 mb-0.5 relative">
           <button
             type="button"
-            className="text-text-secondary hover:text-text-primary p-1.5 rounded cursor-pointer transition-colors"
+            className="text-text-secondary hover:text-text-primary ui-icon-button size-9"
             title="Upload attachments"
             aria-label="Upload attachments"
             onClick={() => fileInputRef.current?.click()}
           >
-            <Paperclip className="h-4.5 w-4.5" />
+            <Paperclip className="size-5" />
           </button>
 
           <button
             type="submit"
             disabled={!canSend}
-            className={`p-1.5 ml-1 rounded-lg flex items-center justify-center transition-colors ${
+            className={`size-9 ml-0.5 rounded-lg flex items-center justify-center transition-colors ${
               canSend
-                ? "bg-indigo-600 hover:bg-indigo-700 text-white cursor-pointer shadow-md shadow-indigo-600/20"
-                : "text-text-muted bg-bg-primary/20"
+                ? "bg-accent hover:bg-accent-hover text-accent-foreground"
+                : "text-text-muted bg-surface-hover"
             }`}
             title="Send Message"
             aria-label="Send Message"

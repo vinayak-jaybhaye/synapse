@@ -1,6 +1,5 @@
 "use client";
 
-import React, { useEffect } from "react";
 import Image from "next/image";
 import { Loader2 } from "lucide-react";
 import { useAuthStore } from "../store/auth-store";
@@ -25,17 +24,19 @@ import InviteModal from "../components/modals/InviteModal";
 
 function SplashScreen() {
   return (
-    <div className="flex h-screen w-screen flex-col items-center justify-center gap-4 bg-bg-primary">
-      <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-600 shadow-lg shadow-indigo-600/30 animate-float p-2.5">
+    <div className="flex min-h-dvh w-full flex-col items-center justify-center gap-4 bg-bg-primary">
+      <div className="flex size-14 items-center justify-center rounded-xl">
         <Image
           src="/synapse-logo.svg"
           alt="Synapse Logo"
-          width={36}
-          height={36}
+          width={56}
+          height={56}
           className="w-full h-full object-contain"
         />
       </div>
-      <Loader2 className="h-5 w-5 text-indigo-500 animate-spin" />
+      <div role="status" className="flex items-center gap-2 text-sm text-text-muted">
+        <Loader2 className="size-4 text-accent-text animate-spin" /> Loading workspace…
+      </div>
     </div>
   );
 }
@@ -64,22 +65,6 @@ export default function Home() {
 
   const { createGuild, joinGuild } = useGuilds();
   const { createChannel } = useChannels(activeGuildId || undefined);
-
-  // Close modals on Escape key
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setShowCreateGuild(false);
-        setShowJoinGuild(false);
-        setShowCreateChannel(false);
-        setShowCreateDM(false);
-        useUIStore.getState().setShowInviteModal(false);
-        useUIStore.getState().setShowChannelSettings(false);
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [setShowCreateGuild, setShowJoinGuild, setShowCreateChannel, setShowCreateDM]);
 
   // Loading → branded splash
   if (authLoading) {
