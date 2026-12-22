@@ -67,14 +67,26 @@ export default function SidebarLayout() {
   const opener = useRef<HTMLButtonElement | null>(null);
   const conversation = useRef<HTMLDivElement>(null);
 
+  const restoreToggleFocus = useRef(false);
+
   function toggleNavigation(event: React.MouseEvent<HTMLButtonElement>) {
     opener.current = event.currentTarget;
     if (layout.navigationDrawer) setMobileChannelsOpen(!showNavigation);
-    else ui.setChannelSidebarCollapsed(!ui.channelSidebarCollapsed);
+    else {
+      // The desktop toggle moves between the sidebar and the conversation header.
+      restoreToggleFocus.current = event.detail === 0;
+      ui.setChannelSidebarCollapsed(!ui.channelSidebarCollapsed);
+    }
   }
 
   const navigationButton = (
     <IconButton
+      ref={(button) => {
+        if (button && restoreToggleFocus.current) {
+          restoreToggleFocus.current = false;
+          button.focus({ preventScroll: true });
+        }
+      }}
       label={layout.channelsWidth ? "Collapse conversations" : "Open conversations"}
       aria-expanded={!!layout.channelsWidth || showNavigation}
       onClick={toggleNavigation}
@@ -111,7 +123,7 @@ export default function SidebarLayout() {
           style={{ width: layout.channelsWidth }}
           className="relative flex h-full shrink-0 flex-col border-r border-border-custom bg-bg-secondary"
         >
-          <ChannelSidebar />
+          <ChannelSidebar collapseButton={navigationButton} />
           <PanelDivider
             panel="channels"
             width={layout.channelsWidth}
@@ -128,7 +140,7 @@ export default function SidebarLayout() {
           className="relative min-h-0 min-w-0 flex-1"
         >
           <ChatArea
-            navigationButton={navigationButton}
+            navigationButton={layout.channelsWidth ? null : navigationButton}
             membersButton={membersButton}
             browseChannels={layout.channelsWidth ? undefined : toggleNavigation}
           />

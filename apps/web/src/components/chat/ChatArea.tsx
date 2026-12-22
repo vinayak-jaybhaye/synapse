@@ -321,9 +321,9 @@ export default function ChatArea({
   return (
     <main className="flex h-full min-h-0 w-full flex-col bg-bg-primary relative">
       <header className="ui-panel-header bg-bg-primary px-4 sm:px-7">
-        <div className="conversation-column flex items-center justify-between gap-3">
+        {navigationButton}
+        <div className="conversation-column min-w-0 flex items-center justify-between gap-3">
           <div className="flex min-w-0 flex-1 items-center gap-3">
-            {navigationButton}
             {activeDM ? (
               <Avatar
                 id={activeDM.recipient.id}

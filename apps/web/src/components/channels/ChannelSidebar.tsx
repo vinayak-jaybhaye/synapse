@@ -162,7 +162,12 @@ function NavigationSection({
   );
 }
 
-export default function ChannelSidebar({ onChannelClick }: { onChannelClick?: () => void } = {}) {
+interface ChannelSidebarProps {
+  onChannelClick?: () => void;
+  collapseButton?: React.ReactNode;
+}
+
+export default function ChannelSidebar({ onChannelClick, collapseButton }: ChannelSidebarProps) {
   const { guilds } = useGuilds();
   const activeGuildId = useGuildStore((s) => s.activeGuildId);
   const { activeChannelId, selectChannel } = useChannelStore();
@@ -237,24 +242,26 @@ export default function ChannelSidebar({ onChannelClick }: { onChannelClick?: ()
       className="flex h-full min-h-0 w-full flex-col bg-bg-secondary"
       aria-label={guild ? `${guild.name} channels` : "Direct messages"}
     >
-      <header className="ui-panel-header px-3 gap-2">
+      <header className="ui-panel-header @container pl-3 pr-2 gap-1">
         {onChannelClick && (
           <IconButton label="Back to conversation" onClick={onChannelClick} className="size-8">
             <ArrowLeft className="size-5" />
           </IconButton>
         )}
-        {guild ? (
-          <Avatar
-            id={guild.id}
-            name={guild.name}
-            mediaKey={guild.icon_key}
-            className="size-8 rounded-lg"
-          />
-        ) : (
-          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-surface-selected text-accent-text">
-            <MessageCircle className="size-5" />
-          </span>
-        )}
+        <div className="hidden @[260px]:block shrink-0 mr-1">
+          {guild ? (
+            <Avatar
+              id={guild.id}
+              name={guild.name}
+              mediaKey={guild.icon_key}
+              className="size-8 rounded-lg"
+            />
+          ) : (
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-surface-selected text-accent-text">
+              <MessageCircle className="size-5" />
+            </span>
+          )}
+        </div>
         <div className="min-w-0 flex-1">
           <h1 className="truncate text-sm font-semibold text-text-primary">
             {guild?.name || "Direct messages"}
@@ -302,6 +309,7 @@ export default function ChannelSidebar({ onChannelClick }: { onChannelClick?: ()
             <Plus className="size-5" />
           </IconButton>
         )}
+        {collapseButton}
       </header>
 
       {guild?.banner_key && (

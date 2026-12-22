@@ -777,7 +777,19 @@ em-emoji-picker {
 
 /* Keep skip controls first in tab order without reserving workspace height. */
 .workspace-skip {
-  @apply sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-lg focus:bg-bg-elevated focus:px-4 focus:py-2 focus:text-text-primary focus:shadow-lg;
+  position: fixed;
+  top: 0.5rem;
+  left: 0.5rem;
+  z-index: 50;
+  transform: translateY(calc(-100% - 1rem));
+  pointer-events: none;
+  @apply rounded-lg bg-bg-elevated px-4 py-2 text-text-primary;
+}
+
+.workspace-skip:focus-visible {
+  box-shadow: var(--shadow-lg);
+  transform: none;
+  pointer-events: auto;
 }
 
 .message-composer:has(textarea:focus-visible),
